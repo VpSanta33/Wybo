@@ -6,13 +6,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/wybo/backend/internal/model"
 	"gorm.io/gorm"
 )
 
 var allowedSettings = map[string]bool{
-	"site_name": true, "site_brand": true, "site_logo": true, "site_favicon": true, "site_footer": true, "site_desc": true, "announcement": true,
+	"site_name": true, "site_brand": true, "site_seo_title": true, "site_logo": true, "site_favicon": true, "site_footer": true, "site_desc": true, "announcement": true,
 	"customer_service": true, "support_qq_group": true, "support_qq": true, "support_telegram": true, "support_whatsapp": true,
 	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true,
 	"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret_key": true,
@@ -126,6 +128,9 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		}
 		if (k == "site_name" || k == "site_brand") && (!validGatewayDisplayName(v) || v == "") {
 			return errors.New("网站名称和品牌名称须为 1–60 个字，不能包含换行")
+		}
+		if k == "site_seo_title" && (utf8.RuneCountInString(v) > 120 || strings.ContainsFunc(v, unicode.IsControl)) {
+			return errors.New("首页 SEO 标题最多 120 个字，不能包含换行或控制字符")
 		}
 		if (k == "turnstile_enabled" || k == "station_apply_enabled") && v != "true" && v != "false" {
 			return errors.New("人机验证开关无效")

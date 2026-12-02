@@ -162,7 +162,7 @@ func (s *Service) stationSiteInfo(m map[string]string) map[string]string {
 	st := s.station
 	m["is_station"], m["station_slug"], m["station_status"] = "true", st.Slug, st.Status
 	m["station_apply_enabled"] = "false"
-	m["site_name"], m["site_brand"], m["site_logo"], m["site_favicon"] = st.SiteName, st.SiteBrand, st.Logo, st.Favicon
+	m["site_name"], m["site_brand"], m["site_seo_title"], m["site_logo"], m["site_favicon"] = st.SiteName, st.SiteBrand, "", st.Logo, st.Favicon
 	m["site_desc"], m["announcement"], m["customer_service"] = st.Description, st.Announcement, st.CustomerService
 	for key, field := range stationContactFields(st) {
 		m[key] = *field

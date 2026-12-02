@@ -40,6 +40,10 @@ function applyMetadata(meta: PageMetadata, name: string) {
   metaTag("property", "og:description", meta.type && meta.description);
   metaTag("property", "og:url", meta.url);
   metaTag("property", "og:image", meta.image);
+  metaTag("name", "twitter:card", meta.type && (meta.image ? "summary_large_image" : "summary"));
+  metaTag("name", "twitter:title", meta.type && meta.title);
+  metaTag("name", "twitter:description", meta.type && meta.description);
+  metaTag("name", "twitter:image", meta.type && meta.image);
   let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (meta.url) {
     if (!canonical) {
@@ -72,7 +76,8 @@ export function useDocumentMetadata(path: string, site: Record<string, string>, 
     const titles: Record<string, string> = { "/": "数字商品商店", "/guide": "购买指南", "/orders": "我的订单", "/apply": "分站申请", "/agent": "代理工作台", "/activate": "分站激活" };
     const product = isProductPath(path);
     const page = titles[path] ?? (product ? "商品详情" : site.is_station === "true" ? "分站工作台" : "商家工作台");
-    applyMetadata({ title: page + " · " + site.site_name, description: site.site_desc, indexable: false }, site.site_name);
+    const fallbackTitle = path === "/" && site.site_seo_title?.trim() ? site.site_seo_title.trim() : path === "/" ? `${site.site_name} · ${page}` : page + " · " + site.site_name;
+    applyMetadata({ title: fallbackTitle, description: site.site_desc, indexable: false }, site.site_name);
     if (!(product || path === "/" || path === "/guide") || demoMode) return;
     const controller = new AbortController();
     api<PageMetadata>("/page-meta?path=" + encodeURIComponent(path), { signal: controller.signal })

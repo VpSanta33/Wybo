@@ -12,6 +12,10 @@
 <meta property="og:description" content="{{.Meta.Description}}">
 {{if .Meta.URL}}<meta property="og:url" content="{{.Meta.URL}}">{{end}}
 {{if .Meta.Image}}<meta property="og:image" content="{{.Meta.Image}}">{{end}}
+<meta name="twitter:card" content="{{if .Meta.Image}}summary_large_image{{else}}summary{{end}}">
+<meta name="twitter:title" content="{{.Meta.Title}}">
+<meta name="twitter:description" content="{{.Meta.Description}}">
+{{if .Meta.Image}}<meta name="twitter:image" content="{{.Meta.Image}}">{{end}}
 {{if .Meta.Structured}}<script id="store-structured-data" type="application/ld+json">{{.Meta.Structured}}</script>{{end}}
 {{end}}
 

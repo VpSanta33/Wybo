@@ -25,6 +25,7 @@ const tabs = [
     keys: [
       "site_name",
       "site_brand",
+      "site_seo_title",
       "site_logo",
       "site_favicon",
       "site_desc",
@@ -370,6 +371,13 @@ function SettingsForm({
                   <p>设置店铺介绍、公告和购买后的兑换入口。</p>
                 </div>
                 <div>
+                  {input(
+                    "site_seo_title",
+                    "首页 SEO 标题",
+                    "显示在 Google 等搜索结果和浏览器标签页，建议 30–60 字并包含核心业务词（如「泡泡铺 - ChatGPT Plus/Pro 代充、Claude Pro 与 Codex 额度」）；留空默认「网站名称 · 数字商品商店」。",
+                    "text",
+                    120,
+                  )}
                   <Field label="网站简介" hint="显示在商店首页，也是搜索引擎和分享预览使用的首页摘要。">
                     <textarea
                       rows={2}

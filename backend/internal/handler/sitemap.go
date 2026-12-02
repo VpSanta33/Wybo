@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -12,7 +13,8 @@ const sitemapNamespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
 const sitemapPageSize = 10000
 
 type sitemapLocation struct {
-	URL string `xml:"loc"`
+	URL     string `xml:"loc"`
+	LastMod string `xml:"lastmod,omitempty"`
 }
 type sitemapDocument struct {
 	XMLName xml.Name
@@ -49,7 +51,7 @@ func (h *Handler) Sitemap(c *gin.Context) {
 	if _, hasPage := c.GetQuery("page"); !hasPage && pages > 1 {
 		d.XMLName.Local = "sitemapindex"
 		for i := int64(1); i <= pages; i++ {
-			d.Maps = append(d.Maps, sitemapLocation{origin + "/sitemap.xml?page=" + strconv.FormatInt(i, 10)})
+			d.Maps = append(d.Maps, sitemapLocation{URL: origin + "/sitemap.xml?page=" + strconv.FormatInt(i, 10)})
 		}
 	} else {
 		page, e := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -57,17 +59,39 @@ func (h *Handler) Sitemap(c *gin.Context) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		if page == 1 {
-			d.URLs = []sitemapLocation{{origin + "/"}, {origin + "/guide"}}
-		}
 		items, e := svc.CatalogueLinks((page-1)*sitemapPageSize, sitemapPageSize)
 		if e != nil {
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
+		var latest time.Time
 		for _, item := range items {
-			d.URLs = append(d.URLs, sitemapLocation{origin + "/p/" + strconv.FormatUint(uint64(item.ID), 10)})
+			if item.UpdatedAt.After(latest) {
+				latest = item.UpdatedAt
+			}
+		}
+		if page == 1 {
+			homeMod := ""
+			if !latest.IsZero() {
+				homeMod = latest.UTC().Format(time.RFC3339)
+			}
+			d.URLs = []sitemapLocation{{URL: origin + "/", LastMod: homeMod}, {URL: origin + "/guide"}}
+		}
+		for _, item := range items {
+			mod := ""
+			if !item.UpdatedAt.IsZero() {
+				mod = item.UpdatedAt.UTC().Format(time.RFC3339)
+			}
+			d.URLs = append(d.URLs, sitemapLocation{URL: origin + "/p/" + strconv.FormatUint(uint64(item.ID), 10), LastMod: mod})
 		}
 	}
-	c.XML(http.StatusOK, d)
+	payload, err := xml.Marshal(d)
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	out := make([]byte, 0, len(xml.Header)+len(payload))
+	out = append(out, xml.Header...)
+	out = append(out, payload...)
+	c.Data(http.StatusOK, "application/xml; charset=utf-8", out)
 }

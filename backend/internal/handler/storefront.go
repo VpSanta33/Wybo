@@ -103,12 +103,14 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 	switch path {
 	case "/":
 		p.Meta.Title = name + " · 数字商品商店"
-		if p.Meta.Indexable {
-			p.Meta.Structured = map[string]any{"@context": "https://schema.org", "@type": "WebSite", "name": name, "url": p.Meta.URL}
-			if short := site["site_brand"]; short != "" && short != name {
-				p.Meta.Structured["alternateName"] = short
-			}
+		if seoTitle := strings.TrimSpace(site["site_seo_title"]); seoTitle != "" {
+			p.Meta.Title = seoTitle
 		}
+		links, err := svc.CatalogueLinks(0, 100)
+		if err != nil {
+			return p, http.StatusServiceUnavailable, err
+		}
+		p.Links = links
 	case "/guide":
 		p.Heading, p.Body, p.Meta.Title = "购买指南", guideDescription, "购买指南 · "+name
 	default:
@@ -168,16 +170,59 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 	if p.Meta.Description == "" {
 		p.Meta.Description = model.DefaultSiteDescription
 	}
+	if path == "/" && p.Meta.Indexable {
+		website := map[string]any{
+			"@type":       "WebSite",
+			"name":        name,
+			"url":         p.Meta.URL,
+			"description": p.Meta.Description,
+			"inLanguage":  "zh-CN",
+		}
+		if short := site["site_brand"]; short != "" && short != name {
+			website["alternateName"] = short
+		}
+		store := map[string]any{
+			"@type":       "OnlineStore",
+			"name":        name,
+			"url":         p.Meta.URL,
+			"description": p.Meta.Description,
+		}
+		if p.Meta.Image != "" {
+			store["image"] = p.Meta.Image
+		}
+		graph := []any{website, store}
+		if len(p.Links) > 0 {
+			limit := len(p.Links)
+			if limit > 50 {
+				limit = 50
+			}
+			elements := make([]map[string]any, 0, limit)
+			for i := 0; i < limit; i++ {
+				elements = append(elements, map[string]any{
+					"@type":    "ListItem",
+					"position": i + 1,
+					"name":     p.Links[i].Name,
+					"url":      origin + "/p/" + strconv.FormatUint(uint64(p.Links[i].ID), 10),
+				})
+			}
+			graph = append(graph, map[string]any{
+				"@type":           "ItemList",
+				"name":            name + "商品目录",
+				"numberOfItems":   len(elements),
+				"itemListElement": elements,
+			})
+		}
+		p.Meta.Structured = map[string]any{
+			"@context": "https://schema.org",
+			"@graph":   graph,
+		}
+	}
 	return p, http.StatusOK, nil
 }
 
 func (h *Handler) StorefrontPage(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
 	svc := h.publicService(c)
 	p, status, err := describePage(svc, c.Request.URL.Path)
-	if err == nil && p.Path == "/" {
-		p.Links, err = svc.CatalogueLinks(0, 100)
-	}
 	if err == nil && p.ProductID != 0 {
 		var counts map[uint]int64
 		counts, err = svc.PaidOrderCounts(p.ProductID)
@@ -196,7 +241,10 @@ func (h *Handler) StorefrontPage(c *gin.Context) {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	if !p.Meta.Indexable {
+	if p.Meta.Indexable {
+		c.Header("Cache-Control", "no-cache")
+	} else {
+		c.Header("Cache-Control", "no-store")
 		c.Header("X-Robots-Tag", "noindex, nofollow")
 	}
 	c.Data(status, "text/html; charset=utf-8", body.Bytes())

@@ -2,6 +2,7 @@ package service
 
 import (
 	"strings"
+	"time"
 
 	"github.com/wybo/backend/internal/model"
 	"gorm.io/gorm"
@@ -27,14 +28,15 @@ func (s *Service) listedProducts() *gorm.DB {
 }
 
 type CatalogueLink struct {
-	ID   uint
-	Name string
+	ID        uint
+	Name      string
+	UpdatedAt time.Time
 }
 
 // CatalogueLinks uses the storefront's listing rules without loading prices, stock or private fields.
 func (s *Service) CatalogueLinks(offset, limit int) ([]CatalogueLink, error) {
 	var links []CatalogueLink
-	err := s.listedProducts().Select("id, name").Order("id").Offset(offset).Limit(limit).Find(&links).Error
+	err := s.listedProducts().Select("id, name, updated_at").Order("id").Offset(offset).Limit(limit).Find(&links).Error
 	return links, err
 }
 
@@ -151,6 +153,7 @@ func (s *Service) SiteInfo() map[string]string {
 	defaults := map[string]string{
 		"site_name":          model.DefaultSiteName,
 		"site_brand":         model.DefaultSiteBrand,
+		"site_seo_title":     "",
 		"site_logo":          "",
 		"site_favicon":       "",
 		"site_footer":        "",

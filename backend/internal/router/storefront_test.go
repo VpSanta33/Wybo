@@ -92,12 +92,29 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 	otherURL := fmt.Sprintf("/p/%d", other.ID)
 	get(mainHost, "/", 503)
 	must(os.WriteFile(cfg.Server.FrontendIndex, []byte(`<html><head><!--storefront-head--><title>default</title><!--/storefront-head--><script src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0600))
-	home := get(mainHost, "/", 200).Body.String()
-	for _, fragment := range []string{"海岛集 · 数字商品商店", `href="` + productURL + `"`, `href="` + otherURL + `"`, "数字商品小店", "/assets/app.js"} {
+	homeResp := get(mainHost, "/", 200)
+	if homeResp.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("expected no-cache on indexable homepage, got %q", homeResp.Header().Get("Cache-Control"))
+	}
+	home := homeResp.Body.String()
+	for _, fragment := range []string{"海岛集 · 数字商品商店", `href="` + productURL + `"`, `href="` + otherURL + `"`, "数字商品小店", "/assets/app.js", `name="twitter:card"`, `"@type":"OnlineStore"`, `"@type":"ItemList"`} {
 		if !strings.Contains(home, fragment) {
 			t.Fatal("missing homepage content", fragment)
 		}
 	}
+	// Custom homepage SEO title applies to main homepage only, not guide, product pages, or sub-stations.
+	customTitle := "海岛集 - ChatGPT Plus 代充与 Claude 会员服务"
+	must(svc.UpdateSettings(map[string]string{"site_seo_title": customTitle}))
+	if got := get(mainHost, "/", 200).Body.String(); !strings.Contains(got, "<title>"+customTitle+"</title>") || !strings.Contains(got, `property="og:title" content="`+customTitle+`"`) {
+		t.Fatal("custom site_seo_title missing from homepage")
+	}
+	if strings.Contains(get(subHost, "/", 200).Body.String(), customTitle) {
+		t.Fatal("main site_seo_title leaked to sub-station")
+	}
+	if svc.UpdateSettings(map[string]string{"site_seo_title": "bad\ntitle"}) == nil {
+		t.Fatal("control character accepted in site_seo_title")
+	}
+	must(svc.UpdateSettings(map[string]string{"site_seo_title": ""}))
 	if strings.Count(home, "<title>") != 1 || !strings.Contains(get(mainHost, "/guide", 200).Body.String(), "保存订单号") {
 		t.Fatal("page-specific initial HTML missing")
 	}
@@ -160,17 +177,23 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 	get(mainHost, "/p/no-such-product", 404)
 	get(mainHost, "/p/18446744073709551615", 404)
 	type sitemap struct {
-		URLs []string `xml:"url>loc"`
-		Maps []string `xml:"sitemap>loc"`
+		URLs     []string `xml:"url>loc"`
+		LastMods []string `xml:"url>lastmod"`
+		Maps     []string `xml:"sitemap>loc"`
 	}
 	readMap := func(host, path string) sitemap {
 		t.Helper()
+		raw := get(host, path, 200).Body.Bytes()
+		if !strings.HasPrefix(string(raw), xml.Header) {
+			t.Fatalf("%s%s missing XML declaration header: %q", host, path, string(raw[:min(40, len(raw))]))
+		}
 		var m sitemap
-		must(xml.Unmarshal(get(host, path, 200).Body.Bytes(), &m))
+		must(xml.Unmarshal(raw, &m))
 		return m
 	}
-	if links := readMap(subHost, "/sitemap.xml").URLs; strings.Join(links, ",") != "https://harbor.example.test/,https://harbor.example.test/guide,https://harbor.example.test"+productURL {
-		t.Fatal(links)
+	subMap := readMap(subHost, "/sitemap.xml")
+	if strings.Join(subMap.URLs, ",") != "https://harbor.example.test/,https://harbor.example.test/guide,https://harbor.example.test"+productURL || len(subMap.LastMods) == 0 {
+		t.Fatal(subMap)
 	}
 	if !strings.Contains(get(subHost, "/robots.txt", 200).Body.String(), "Sitemap: https://harbor.example.test/sitemap.xml") {
 		t.Fatal("wrong robots host")
