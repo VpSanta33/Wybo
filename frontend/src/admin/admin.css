@@ -1116,6 +1116,10 @@
 }
 .a-stripe-method-choices .a-check {
   min-height: 44px;
+  margin: 0;
+}
+.a-multi-field-choices {
+  margin-top: 0;
 }
 .a-editor > h2 {
   font-size: 23px;
@@ -1370,6 +1374,21 @@
 .a-branding-preview small {
   display: block;
   margin-top: 5px;
+}
+.a-branding-multi {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.a-branding-multi-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.a-branding-multi-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .a-logo-actions {
   flex-wrap: wrap;

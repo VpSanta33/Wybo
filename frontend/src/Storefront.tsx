@@ -43,7 +43,7 @@ import ProductVisual, { BrandImage, ProductThumbnail } from "./ProductVisual";
 import ProductInformation from "./ProductInformation";
 import { pricePending, productBrand } from "./productBrands";
 import { CashierFeeNotice, ErrorMessage, Modal, OrderSummary, PaymentAction, PaymentChoices, PaymentLimitNotice, payableGateway } from "./components";
-import { cashierEstimate } from "./payments";
+import { cashierEstimate, findPaymentChoice, paymentChoiceKey } from "./payments";
 import CheckoutVerification, {
   type VerificationState,
 } from "./CheckoutVerification";
@@ -290,11 +290,14 @@ export default function Storefront({
     api<PaymentGateway[]>("/gateways", { signal: controller.signal }).then((rows) => {
       if (controller.signal.aborted) return;
       setGateways(rows);
-      setGateway((current) => rows.some((g) => g.code === current) ? current : rows[0]?.code || "");
+      setGateway((current) => {
+        const matched = findPaymentChoice(rows, current);
+        return matched ? paymentChoiceKey(matched) : rows[0] ? paymentChoiceKey(rows[0]) : "";
+      });
     }).catch((e) => { if (!controller.signal.aborted) setGatewayError((e as Error).message); });
     return () => controller.abort();
   }, [demo, gatewayRevision]);
-  const selectedGateway = gateways?.find((g) => g.code === gateway);
+  const selectedGateway = gateways ? findPaymentChoice(gateways, gateway) : undefined;
   const paymentUnavailable = !demo && (!selectedGateway || !!gatewayError || !gateways);
   const categories =
     catalog?.categories.filter((c) =>

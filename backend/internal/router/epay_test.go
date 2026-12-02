@@ -33,6 +33,110 @@ func TestNiuniuCheckoutReturnAndVerifiedDelivery(t *testing.T) {
 	testLegacyCheckoutReturnAndVerifiedDelivery(t, model.GatewayNiuniu)
 }
 
+func TestNiuniuMultiTypeCheckoutPayAPIAndWeChatCallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "niuniu_multi.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	sql, _ := db.DB()
+	defer sql.Close()
+	if e = model.AutoMigrate(db); e != nil {
+		t.Fatal(e)
+	}
+	cfg := &config.Config{}
+	cfg.JWT.Secret = "test-only-niuniu-multi-secret"
+	cfg.Upload.Dir = t.TempDir()
+	cfg.Server.Mode = "release"
+	cfg.Server.PublicHost = "shop.example.test"
+	cfg.Pay.NotifyBase = "https://shop.example.test/api/v1/pay/notify"
+	cfg.Pay.ReturnURL = "https://shop.example.test/orders"
+	s := service.New(db, cfg, zap.NewNop())
+	p := model.Product{Name: "月卡套餐", PriceCents: 11500, DeliveryMode: "auto", Enabled: true}
+	if e = db.Create(&p).Error; e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.ImportCards(service.ImportCardsReq{ProductID: p.ID, Lines: []service.CardLine{{Code: "wx-card-001"}}}); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.Create(&model.Gateway{Code: model.GatewayNiuniu, Name: "牛牛支付", Enabled: true, Config: `{"api_url":"https://niuniu.example.test","pid":"1001","key":"test-only-merchant-key","type":"alipay,wxpay"}`}).Error; e != nil {
+		t.Fatal(e)
+	}
+	r := New(db, cfg, zap.NewNop())
+	call := func(method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://shop.example.test"+target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := call("GET", "/api/v1/gateways", "")
+	var gwResp struct {
+		Code int `json:"code"`
+		Data []struct {
+			Code        string `json:"code"`
+			PaymentType string `json:"payment_type"`
+			Label       string `json:"label"`
+		} `json:"data"`
+	}
+	if e = json.Unmarshal(w.Body.Bytes(), &gwResp); e != nil || gwResp.Code != 0 || len(gwResp.Data) != 2 {
+		t.Fatalf("unexpected public gateways: %s (%v)", w.Body.String(), e)
+	}
+	if gwResp.Data[0].PaymentType != "alipay" || gwResp.Data[0].Label != "支付宝" || gwResp.Data[1].PaymentType != "wxpay" || gwResp.Data[1].Label != "微信支付" {
+		t.Fatalf("unexpected gateway rows: %+v", gwResp.Data)
+	}
+
+	o, e := s.CreateOrder(service.CreateOrderReq{ProductID: p.ID, Contact: "wx-buyer@example.test"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Disabled type rejected with business code 400.
+	w = call("POST", "/api/v1/orders/"+o.OrderNo+"/pay", `{"gateway":"niuniupay","payment_type":"qqpay","contact":"wx-buyer@example.test"}`)
+	var errResp struct{ Code int }
+	if e = json.Unmarshal(w.Body.Bytes(), &errResp); e != nil || errResp.Code != 400 {
+		t.Fatalf("expected 400 for unenabled type, got %s", w.Body.String())
+	}
+
+	// Choosing wxpay generates signed form with type=wxpay.
+	w = call("POST", "/api/v1/orders/"+o.OrderNo+"/pay", `{"gateway":"niuniupay","payment_type":"wxpay","contact":"wx-buyer@example.test"}`)
+	var payResp struct {
+		Code int `json:"code"`
+		Data struct {
+			Type        string            `json:"type"`
+			PaymentType string            `json:"payment_type"`
+			Form        map[string]string `json:"form"`
+		} `json:"data"`
+	}
+	if e = json.Unmarshal(w.Body.Bytes(), &payResp); e != nil || payResp.Code != 0 || payResp.Data.Type != "form" || payResp.Data.PaymentType != "wxpay" || payResp.Data.Form["type"] != "wxpay" {
+		t.Fatalf("unexpected wxpay checkout response: %s (%v)", w.Body.String(), e)
+	}
+
+	// Signed wxpay callback completes order and delivers card once.
+	params := url.Values{"pid": {"1001"}, "out_trade_no": {o.OrderNo}, "trade_no": {"NNWX-" + o.OrderNo}, "money": {"115.00"}, "trade_status": {"TRADE_SUCCESS"}, "type": {"wxpay"}, "sign_type": {"MD5"}}
+	keys := []string{}
+	for k := range params {
+		if k != "sign" && k != "sign_type" && params.Get(k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := []string{}
+	for _, k := range keys {
+		parts = append(parts, k+"="+params.Get(k))
+	}
+	sum := md5.Sum([]byte(strings.Join(parts, "&") + "test-only-merchant-key"))
+	params.Set("sign", hex.EncodeToString(sum[:]))
+	w = call("GET", "/api/v1/pay/notify/niuniupay?"+params.Encode(), "")
+	if w.Body.String() != "success" {
+		t.Fatalf("wxpay callback failed: %s", w.Body.String())
+	}
+	fresh, e := s.GetOrder(o.OrderNo)
+	if e != nil || fresh.Status != model.OrderCompleted || fresh.PayMethod != model.GatewayNiuniu {
+		t.Fatalf("wxpay order not completed: %+v (%v)", fresh, e)
+	}
+}
+
 func testLegacyCheckoutReturnAndVerifiedDelivery(t *testing.T, gateway string) {
 	gin.SetMode(gin.TestMode)
 	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "epay.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})

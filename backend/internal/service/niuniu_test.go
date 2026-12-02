@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/wybo/backend/internal/model"
+	"github.com/wybo/backend/internal/pay"
 )
 
 func TestNiuniuRecheckRepairsNotificationsAfterEnablingMasterSwitch(t *testing.T) {
@@ -253,5 +255,123 @@ func TestNiuniuReconcilePaidOrderDeliversExactlyOnce(t *testing.T) {
 	must(t, db.Model(&model.Payment{}).Where("order_id = ?", order.ID).Count(&payments).Error)
 	if fresh.Status != model.OrderCompleted || sold != 1 || payments != 1 || fresh.PayMethod != "niuniupay" {
 		t.Fatalf("repeated query duplicated payment/delivery: %+v, sold=%d payments=%d", fresh, sold, payments)
+	}
+}
+
+func TestNiuniuMultiPaymentTypesCustomerOptionsAndCheckout(t *testing.T) {
+	s, db, product := operationsFixture(t)
+	must(t, s.EnsureDefaultGateways())
+	must(t, s.UpdateGateway("niuniupay", true, `{"api_url":"https://pay.example.test","pid":"1001","key":"test-only-key","type":" alipay , wxpay ","display_name":"自定义渠道","logo_url":"/uploads/custom.png","limit_enabled":"true","max_amount":"500"}`))
+
+	gw, err := s.GetGateway("niuniupay")
+	must(t, err)
+	var saved map[string]string
+	must(t, json.Unmarshal([]byte(gw.Config), &saved))
+	if saved["type"] != "alipay,wxpay" {
+		t.Fatalf("expected normalized type, got %q", saved["type"])
+	}
+
+	rows, err := s.CustomerGateways()
+	must(t, err)
+	var niuniuRows []PublicGateway
+	for _, row := range rows {
+		if row.Code == model.GatewayNiuniu {
+			niuniuRows = append(niuniuRows, row)
+		}
+	}
+	if len(niuniuRows) != 2 ||
+		niuniuRows[0].PaymentType != "alipay" || niuniuRows[0].Label != "支付宝" || niuniuRows[0].LogoURL != "" || niuniuRows[0].MaxAmountCents != 50000 || niuniuRows[0].CashierFeeBps != 350 ||
+		niuniuRows[1].PaymentType != "wxpay" || niuniuRows[1].Label != "微信支付" || niuniuRows[1].LogoURL != "" || niuniuRows[1].MaxAmountCents != 50000 || niuniuRows[1].CashierFeeBps != 350 {
+		t.Fatalf("unexpected multi-type customer gateways: %+v", niuniuRows)
+	}
+
+	// Single-type selection still applies custom display_name and logo_url.
+	must(t, s.UpdateGateway("niuniupay", true, `{"type":"wxpay"}`))
+	rows, err = s.CustomerGateways()
+	must(t, err)
+	niuniuRows = nil
+	for _, row := range rows {
+		if row.Code == model.GatewayNiuniu {
+			niuniuRows = append(niuniuRows, row)
+		}
+	}
+	if len(niuniuRows) != 1 || niuniuRows[0].PaymentType != "wxpay" || niuniuRows[0].Label != "自定义渠道" || niuniuRows[0].LogoURL != "/uploads/custom.png" {
+		t.Fatalf("single-type branding lost: %+v", niuniuRows)
+	}
+
+	// Restore multi-type config and verify submit.php checkout switching.
+	must(t, s.UpdateGateway("niuniupay", true, `{"type":"alipay,wxpay"}`))
+	order, err := s.CreateOrder(CreateOrderReq{ProductID: product.ID, Contact: "multi-submit@example.test"})
+	must(t, err)
+
+	req := createReqFor(order.OrderNo)
+	req.Extra["return_url"] = "https://shop.example.test/api/v1/pay/return"
+	req.Extra["payment_type"] = "qqpay"
+	if _, err := s.CreateCheckout(context.Background(), "niuniupay", req); !errors.Is(err, pay.ErrPaymentTypeNotEnabled) {
+		t.Fatalf("expected ErrPaymentTypeNotEnabled, got %v", err)
+	}
+	var attempts int64
+	must(t, db.Model(&model.CheckoutAttempt{}).Where("order_id = ?", order.ID).Count(&attempts).Error)
+	if attempts != 0 {
+		t.Fatalf("rejected payment_type created an attempt: %d", attempts)
+	}
+
+	req.Extra["payment_type"] = "alipay"
+	first, err := s.CreateCheckout(context.Background(), "niuniupay", req)
+	must(t, err)
+	if first.Type != "form" || first.Form["type"] != "alipay" || first.PaymentType != "alipay" {
+		t.Fatalf("unexpected alipay submit checkout: %+v", first)
+	}
+
+	req.Extra["payment_type"] = "wxpay"
+	switched, err := s.CreateCheckout(context.Background(), "niuniupay", req)
+	must(t, err)
+	if switched.Type != "form" || switched.Form["type"] != "wxpay" || switched.PaymentType != "wxpay" {
+		t.Fatalf("submit checkout did not switch to wxpay: %+v", switched)
+	}
+	must(t, db.Model(&model.CheckoutAttempt{}).Where("order_id = ?", order.ID).Count(&attempts).Error)
+	if attempts != 1 {
+		t.Fatalf("switching submit type duplicated attempts: %d", attempts)
+	}
+
+	// In mapi mode, an upstream order is locked to its original payment type.
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_ = r.ParseForm()
+		if r.PostForm.Get("type") != "wxpay" {
+			t.Errorf("expected wxpay mapi request, got %q", r.PostForm.Get("type"))
+		}
+		fmt.Fprint(w, `{"code":1,"trade_no":"NIUNIU-WX-1","qrcode":"weixin://wxpay/bizpayurl?pr=multi"}`)
+	}))
+	defer server.Close()
+	must(t, s.UpdateGateway("niuniupay", true, fmt.Sprintf(`{"api_url":%q,"mode":"mapi","type":"alipay,wxpay"}`, server.URL)))
+
+	order2, err := s.CreateOrder(CreateOrderReq{ProductID: product.ID, Contact: "multi-mapi@example.test"})
+	must(t, err)
+	req2 := createReqFor(order2.OrderNo)
+	req2.ClientIP = "192.0.2.10"
+	req2.Extra["return_url"] = "https://shop.example.test/api/v1/pay/return"
+	req2.Extra["payment_type"] = "wxpay"
+	mapiResp, err := s.CreateCheckout(context.Background(), "niuniupay", req2)
+	must(t, err)
+	if mapiResp.Type != "qr" || mapiResp.PaymentType != "wxpay" || mapiResp.QRCode != "weixin://wxpay/bizpayurl?pr=multi" {
+		t.Fatalf("unexpected mapi wxpay response: %+v", mapiResp)
+	}
+
+	// Same payment type hits cache without calling mapi.php again.
+	cached, err := s.CreateCheckout(context.Background(), "niuniupay", req2)
+	must(t, err)
+	if cached.QRCode != mapiResp.QRCode || calls != 1 {
+		t.Fatalf("mapi cache broken: %+v calls=%d", cached, calls)
+	}
+
+	// Switching to alipay on the same mapi order is rejected cleanly without a second upstream call.
+	req2.Extra["payment_type"] = "alipay"
+	if _, err := s.CreateCheckout(context.Background(), "niuniupay", req2); !errors.Is(err, ErrCheckoutMethodLocked) {
+		t.Fatalf("expected ErrCheckoutMethodLocked, got %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("mapi conflict triggered extra upstream call: %d", calls)
 	}
 }

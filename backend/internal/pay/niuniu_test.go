@@ -2,6 +2,7 @@ package pay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -154,5 +155,80 @@ func TestNiuniuQueryNumericPIDAndRefundZeroCode(t *testing.T) {
 				t.Fatal(status, err)
 			}
 		})
+	}
+}
+
+func TestNiuniuMultiPaymentTypesValidationAndCreateOrder(t *testing.T) {
+	for _, bad := range []string{"tenpay", "alipay,alipay", "alipay,", ",wxpay", "alipay,tenpay"} {
+		cfg, _ := epayFixture()
+		cfg["type"] = bad
+		if ValidateNiuniuConfig(cfg) == nil {
+			t.Fatalf("invalid multi payment types accepted: %q", bad)
+		}
+	}
+
+	cfg, req := epayFixture()
+	cfg["type"] = " alipay , wxpay "
+	if err := ValidateNiuniuConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["type"] != "alipay,wxpay" {
+		t.Fatalf("types not normalized: %q", cfg["type"])
+	}
+
+	// Empty payment_type falls back to the first configured type.
+	res, err := NewNiuniu(cfg).CreateOrder(context.Background(), req)
+	if err != nil || res.Form["type"] != "alipay" || res.PaymentType != "alipay" {
+		t.Fatal(res, err)
+	}
+
+	// Explicitly choosing wxpay passes type=wxpay in POST form and GET url.
+	req.Extra["payment_type"] = "wxpay"
+	res, err = NewNiuniu(cfg).CreateOrder(context.Background(), req)
+	if err != nil || res.Type != "form" || res.Form["type"] != "wxpay" || res.PaymentType != "wxpay" {
+		t.Fatal(res, err)
+	}
+	cfg["submit_method"] = "get"
+	res, err = NewNiuniu(cfg).CreateOrder(context.Background(), req)
+	if err != nil || res.Type != "url" || res.PaymentType != "wxpay" {
+		t.Fatal(res, err)
+	}
+	u, _ := url.Parse(res.PayURL)
+	if u.Query().Get("type") != "wxpay" {
+		t.Fatal("GET checkout missing wxpay type", res.PayURL)
+	}
+
+	// Unenabled payment type is rejected.
+	req.Extra["payment_type"] = "qqpay"
+	if _, err := NewNiuniu(cfg).CreateOrder(context.Background(), req); !errors.Is(err, ErrPaymentTypeNotEnabled) {
+		t.Fatalf("expected ErrPaymentTypeNotEnabled, got %v", err)
+	}
+
+	// API mode (mapi.php) sends the requested wxpay type.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.PostForm.Get("type") != "wxpay" {
+			t.Errorf("expected wxpay in mapi form, got %q", r.PostForm.Get("type"))
+		}
+		fmt.Fprint(w, `{"code":1,"trade_no":"WX1","qrcode":"weixin://wxpay/bizpayurl?pr=test"}`)
+	}))
+	defer server.Close()
+	cfg["api_url"], cfg["mode"] = server.URL, "mapi"
+	req.Extra["payment_type"] = "wxpay"
+	res, err = NewNiuniu(cfg).CreateOrder(context.Background(), req)
+	if err != nil || res.Type != "qr" || res.PaymentType != "wxpay" || res.ProviderID != "WX1" {
+		t.Fatal(res, err)
+	}
+
+	// Callback verification works with multi-type config and wxpay notifications.
+	p := url.Values{"pid": {"1001"}, "out_trade_no": {"202611020001"}, "trade_no": {"NNWX001"}, "trade_status": {"TRADE_SUCCESS"}, "money": {"115.00"}, "name": {"VIP"}, "type": {"wxpay"}, "sign_type": {"MD5"}}
+	flat := map[string]string{}
+	for k := range p {
+		flat[k] = p.Get(k)
+	}
+	p.Set("sign", md5Signature(flat, cfg["key"], "sign"))
+	n, err := NewNiuniu(cfg).ParseNotify(httptest.NewRequest("GET", "/notify?"+p.Encode(), nil))
+	if err != nil || n.OrderNo != "202611020001" || n.PayOrderNo != "NNWX001" || n.AmountCents != 11500 {
+		t.Fatal(n, err)
 	}
 }

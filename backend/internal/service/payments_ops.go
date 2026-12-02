@@ -56,6 +56,15 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 		req.Extra = map[string]string{}
 	}
 	req.Extra["sitename"] = s.shopName()
+	explicitNiuniuType := ""
+	if code == model.GatewayNiuniu {
+		explicitNiuniuType = strings.TrimSpace(req.Extra["payment_type"])
+		resolvedType, err := pay.ResolveNiuniuPaymentType(cfg["type"], explicitNiuniuType)
+		if err != nil {
+			return nil, err
+		}
+		req.Extra["payment_type"] = resolvedType
+	}
 	var attempt model.CheckoutAttempt
 	if s.db.Where("order_id = ? AND gateway = ?", order.ID, code).First(&attempt).Error == nil {
 		if stripeMinimumRejected(attempt) {
@@ -86,6 +95,29 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 							}
 							return fresh, nil
 						}
+					}
+				}
+				if code == model.GatewayNiuniu && explicitNiuniuType != "" {
+					if cachedType := niuniuAttemptPaymentType(&resp); cachedType != "" && cachedType != explicitNiuniuType {
+						if !isNiuniuSubmitAttempt(attempt, &resp) {
+							return nil, &CheckoutMethodConflictError{Current: cachedType, Requested: explicitNiuniuType}
+						}
+						// Re-sign submit.php locally with the newly chosen payment type.
+						// Never turn a submit.php checkout into a second upstream mapi.php order.
+						submitCfg := map[string]string{}
+						for k, v := range cfg {
+							submitCfg[k] = v
+						}
+						submitCfg["mode"] = "submit"
+						fresh, e := pay.NewNiuniu(submitCfg).CreateOrder(ctx, req)
+						if e != nil {
+							return nil, e
+						}
+						raw, _ := json.Marshal(fresh)
+						if e = s.db.Model(&attempt).Update("result", string(raw)).Error; e != nil {
+							return nil, e
+						}
+						return fresh, nil
 					}
 				}
 				return &resp, nil
@@ -122,6 +154,56 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 	}
 	err = s.db.Model(&attempt).Updates(map[string]interface{}{"status": "created", "provider_id": provider, "result": string(raw)}).Error
 	return resp, err
+}
+
+// ErrCheckoutMethodLocked 表示订单已在当前渠道创建了不可原地切换方式的支付单（如 API 下单）。
+var ErrCheckoutMethodLocked = errors.New("checkout payment method locked")
+
+// CheckoutMethodConflictError 在订单已用渠道下另一种方式创建了上游订单时返回。
+type CheckoutMethodConflictError struct {
+	Current   string
+	Requested string
+}
+
+func (e *CheckoutMethodConflictError) Error() string {
+	return fmt.Sprintf("该订单已使用%s发起支付，如需改用%s请取消后重新下单", pay.NiuniuTypeLabel(e.Current), pay.NiuniuTypeLabel(e.Requested))
+}
+
+func (e *CheckoutMethodConflictError) Is(target error) bool { return target == ErrCheckoutMethodLocked }
+
+func niuniuAttemptPaymentType(resp *pay.CreateResp) string {
+	if resp == nil {
+		return ""
+	}
+	if resp.PaymentType != "" {
+		return resp.PaymentType
+	}
+	if resp.Type == "form" {
+		return resp.Form["type"]
+	}
+	if resp.Type == "url" {
+		if u, err := url.Parse(resp.PayURL); err == nil && strings.HasSuffix(u.Path, "/submit.php") {
+			return u.Query().Get("type")
+		}
+	}
+	return ""
+}
+
+func isNiuniuSubmitAttempt(attempt model.CheckoutAttempt, resp *pay.CreateResp) bool {
+	if resp == nil {
+		return false
+	}
+	if attempt.ProviderID != "" && !strings.HasPrefix(attempt.ProviderID, "merchant:") {
+		return false
+	}
+	if resp.Type == "form" {
+		return true
+	}
+	if resp.Type == "url" {
+		u, err := url.Parse(resp.PayURL)
+		return err == nil && strings.HasSuffix(u.Path, "/submit.php")
+	}
+	return false
 }
 
 func stripeMinimumRejected(a model.CheckoutAttempt) bool {

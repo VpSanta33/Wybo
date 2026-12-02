@@ -328,12 +328,17 @@ export async function startPayment(
   orderNo: string,
   gateway: string,
   contact: string,
+  paymentType = "",
 ): Promise<PaymentCheckout> {
   const result = await api<PaymentCheckout>(
     `/orders/${encodeURIComponent(orderNo)}/pay`,
     {
       method: "POST",
-      body: JSON.stringify({ gateway, contact }),
+      body: JSON.stringify({
+        gateway,
+        contact,
+        ...(paymentType ? { payment_type: paymentType } : {}),
+      }),
       signal: AbortSignal.timeout(25000),
     },
   );

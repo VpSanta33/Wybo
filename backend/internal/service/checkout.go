@@ -54,13 +54,32 @@ func (s *Service) CustomerGateways() ([]PublicGateway, error) {
 			}
 			row.Description = "通过易支付收银台完成付款"
 		case model.GatewayNiuniu:
-			row.PaymentType = cfg["type"]
-			if row.PaymentType == "" {
-				row.PaymentType = "alipay"
+			types, err := pay.NiuniuPaymentTypes(cfg["type"])
+			if err != nil {
+				continue
 			}
-			row.Label = map[string]string{"alipay": "支付宝", "wxpay": "微信支付", "qqpay": "QQ 钱包", "bank": "银联支付", "jdpay": "京东支付", "paypal": "PayPal", "douyinpay": "抖音支付"}[row.PaymentType]
-			row.CashierFeeBps = 350
-			row.Description = "牛牛支付收银台另收手续费"
+			limit := gatewayLimitCents(cfg)
+			for _, kind := range types {
+				item := PublicGateway{
+					Code:           g.Code,
+					Name:           g.Name,
+					PaymentType:    kind,
+					Label:          pay.NiuniuTypeLabel(kind),
+					Description:    "牛牛支付收银台另收手续费",
+					CashierFeeBps:  350,
+					MaxAmountCents: limit,
+				}
+				if len(types) == 1 {
+					if name := strings.TrimSpace(cfg["display_name"]); validGatewayDisplayName(name) && name != "" {
+						item.Label = name
+					}
+					if validGatewayLogo(cfg["logo_url"]) {
+						item.LogoURL = cfg["logo_url"]
+					}
+				}
+				out = append(out, item)
+			}
+			continue
 		case model.GatewayStripe:
 			methods, err := pay.StripePaymentMethods(cfg["payment_methods"])
 			if err != nil {

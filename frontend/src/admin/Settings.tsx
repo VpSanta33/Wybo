@@ -12,7 +12,14 @@ import {
 import QRCode from "qrcode";
 import { useAccess } from "./access";
 import { Modal, PaymentLogo } from "../components";
-import { defaultPaymentName, gatewayValues } from "../payments";
+import {
+  defaultPaymentName,
+  gatewayValues,
+  niuniuTypeLabels,
+  niuniuTypeOptions,
+  parseNiuniuTypes,
+  paymentMethodLogoCode,
+} from "../payments";
 import {
   adminApi,
   useAdminQuery,
@@ -40,6 +47,7 @@ type GatewaySpec = {
     hint?: string;
     secret?: boolean;
     placeholder?: string;
+    multi?: boolean;
     options?: { value: string; label: string }[];
   }[];
 };
@@ -132,11 +140,7 @@ const specs: Record<string, GatewaySpec> = {
       { key: "api_url", label: "网关地址", placeholder: "https://niuniuapi.qihongmy.cn", hint: "V1 文档的 API 网关地址，可粘贴 submit.php 或 mapi.php 完整地址。" },
       { key: "pid", label: "商户 ID（PID）" },
       { key: "key", label: "商户密钥", secret: true },
-      { key: "type", label: "支付类型", hint: "只选择商户实际开通的支付方式。", options: [
-        { value: "alipay", label: "支付宝" }, { value: "wxpay", label: "微信支付" },
-        { value: "qqpay", label: "QQ 钱包" }, { value: "bank", label: "银联支付" },
-        { value: "jdpay", label: "京东支付" }, { value: "paypal", label: "PayPal" }, { value: "douyinpay", label: "抖音支付" },
-      ] },
+      { key: "type", label: "支付类型", multi: true, hint: "可多选商户实际开通的支付方式（如同时勾选支付宝和微信支付），前台将分别展示对应选项。", options: [...niuniuTypeOptions] },
       { key: "mode", label: "下单模式", options: [ { value: "submit", label: "页面跳转（submit.php，推荐）" }, { value: "mapi", label: "API 下单（mapi.php）" } ] },
       { key: "submit_method", label: "页面跳转方式", options: [ { value: "post", label: "POST 表单（推荐）" }, { value: "get", label: "GET 链接（兼容模式）" } ] },
       { key: "limit_enabled", label: "单笔限额", hint: "开启后，订单金额超过限额时前台不能选择该支付方式，并提示顾客联系客服下单。", options: [ { value: "false", label: "不限制" }, { value: "true", label: "启用单笔限额" } ] },
@@ -224,7 +228,9 @@ export function Payments({ notify }: { notify: (m: string) => void }) {
                 <div className="a-payment-meta">
                   <span>对外名称</span>
                   <strong>
-                    {values.display_name || defaultPaymentName(code, values)}
+                    {code === "niuniupay" && parseNiuniuTypes(values.type).length > 1
+                      ? defaultPaymentName(code, values)
+                      : values.display_name || defaultPaymentName(code, values)}
                   </strong>
                 </div>
                 <div className="a-payment-meta">
@@ -314,11 +320,16 @@ function GatewayEditor({
       ? ["card"]
       : values.payment_methods.split(",").map((v) => v.trim()),
   );
+  const [niuniuTypes, setNiuniuTypes] = useState<string[]>(() =>
+    parseNiuniuTypes(values.type),
+  );
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const multiNiuniu = gateway.code === "niuniupay" && niuniuTypes.length > 1;
   const defaultName = defaultPaymentName(gateway.code, {
     ...values,
+    ...(gateway.code === "niuniupay" ? { type: niuniuTypes.join(",") } : {}),
     ...(gateway.code === "stripe"
       ? {
           payment_methods:
@@ -362,6 +373,10 @@ function GatewayEditor({
       setError("请至少选择一种 Stripe 支付方式");
       return;
     }
+    if (gateway.code === "niuniupay" && !niuniuTypes.length) {
+      setError("请至少选择一种牛牛支付方式");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -371,6 +386,9 @@ function GatewayEditor({
           enabled,
           config: JSON.stringify({
             ...values,
+            ...(gateway.code === "niuniupay"
+              ? { type: niuniuTypes.join(",") }
+              : {}),
             ...(gateway.code === "stripe"
               ? {
                   payment_methods:
@@ -423,13 +441,42 @@ function GatewayEditor({
               }
             />
           </Field>
-          <div className="a-branding-preview" aria-label="前台效果预览">
-            <ProviderLogo code={gateway.code} logoUrl={values.logo_url} />
-            <div>
-              <strong>{values.display_name?.trim() || defaultName}</strong>
-              <small>前台效果预览</small>
+          {multiNiuniu ? (
+            <div className="a-branding-preview a-branding-multi" aria-label="前台效果预览">
+              <div className="a-branding-multi-list">
+                {niuniuTypes.map((kind) => (
+                  <span className="a-branding-multi-item" key={kind}>
+                    <ProviderLogo
+                      code={paymentMethodLogoCode({
+                        code: gateway.code,
+                        payment_type: kind,
+                      })}
+                    />
+                    <strong>{niuniuTypeLabels[kind] || kind}</strong>
+                  </span>
+                ))}
+              </div>
+              <small>已勾选多种支付方式，前台会分别展示各方式卡片；对外名称与自定义 Logo 仅在单选一种方式时生效。</small>
             </div>
-          </div>
+          ) : (
+            <div className="a-branding-preview" aria-label="前台效果预览">
+              <ProviderLogo
+                code={
+                  gateway.code === "niuniupay"
+                    ? paymentMethodLogoCode({
+                        code: gateway.code,
+                        payment_type: niuniuTypes[0],
+                      })
+                    : gateway.code
+                }
+                logoUrl={values.logo_url}
+              />
+              <div>
+                <strong>{values.display_name?.trim() || defaultName}</strong>
+                <small>前台效果预览</small>
+              </div>
+            </div>
+          )}
           <div className="a-logo-actions">
             <label
               className={`a-button a-logo-upload ${uploading || busy ? "is-disabled" : ""}`}
@@ -491,34 +538,66 @@ function GatewayEditor({
               ) &&
               !(f.key === "max_amount" && values.limit_enabled !== "true"),
           )
-          .map((f) => (
-            <Field key={f.key} label={f.label} hint={f.hint}>
-              {"options" in f && f.options ? (
-                <select
-                  value={values[f.key] || f.options[0].value}
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.value })
-                  }
-                >
+          .map((f) =>
+            "multi" in f && f.multi && "options" in f && f.options ? (
+              <section
+                key={f.key}
+                className="a-stripe-methods a-field"
+                aria-label={f.label}
+              >
+                <fieldset className="a-stripe-method-choices a-multi-field-choices">
+                  <legend>{f.label}</legend>
                   {f.options.map((o) => (
-                    <option key={o.value} value={o.value}>
+                    <label className="a-check" key={o.value}>
+                      <input
+                        type="checkbox"
+                        checked={niuniuTypes.includes(o.value)}
+                        onChange={(e) =>
+                          setNiuniuTypes((current) => {
+                            const next = e.target.checked
+                              ? [...current, o.value]
+                              : current.filter((v) => v !== o.value);
+                            return niuniuTypeOptions
+                              .map((opt) => opt.value)
+                              .filter((v) => next.includes(v));
+                          })
+                        }
+                      />
                       {o.label}
-                    </option>
+                    </label>
                   ))}
-                </select>
-              ) : (
-                <input
-                  type={f.secret ? "password" : "text"}
-                  autoComplete="off"
-                  placeholder={f.placeholder}
-                  value={values[f.key] || ""}
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.value })
-                  }
-                />
-              )}
-            </Field>
-          ))}
+                </fieldset>
+                {f.hint && <small>{f.hint}</small>}
+              </section>
+            ) : (
+              <Field key={f.key} label={f.label} hint={f.hint}>
+                {"options" in f && f.options ? (
+                  <select
+                    value={values[f.key] || f.options[0].value}
+                    onChange={(e) =>
+                      setValues({ ...values, [f.key]: e.target.value })
+                    }
+                  >
+                    {f.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type={f.secret ? "password" : "text"}
+                    autoComplete="off"
+                    placeholder={f.placeholder}
+                    value={values[f.key] || ""}
+                    onChange={(e) =>
+                      setValues({ ...values, [f.key]: e.target.value })
+                    }
+                  />
+                )}
+              </Field>
+            ),
+          )}
         {gateway.code === "stripe" && (
           <section
             className="a-stripe-methods"

@@ -10,7 +10,13 @@ import {
 } from "lucide-react";
 import { api, startPayment, queryOrder, checkOrderPayment, type ShopOrder, type PaymentGateway } from "./api";
 import { money } from "./data";
-import { cashierEstimate, paymentLogo } from "./payments";
+import {
+  cashierEstimate,
+  findPaymentChoice,
+  paymentChoiceKey,
+  paymentLogo,
+  paymentMethodLogoCode,
+} from "./payments";
 import QRCode from "qrcode";
 import { useNavigate, useLocation } from "react-router-dom";
 import { rememberPayment, paymentSession, openCashierWindow, closeCashierWindow, hasCashierWindow } from "./paymentSession";
@@ -22,12 +28,24 @@ export const gatewayOverLimit = (g: PaymentGateway, amountCents: number) =>
 /** 优先保留偏好的支付方式，超额时改选第一个可用渠道；全部超额时返回空。 */
 export function payableGateway(rows: PaymentGateway[], amountCents: number, preferred = "") {
   const usable = rows.filter((g) => !gatewayOverLimit(g, amountCents));
-  return usable.find((g) => g.code === preferred)?.code || usable[0]?.code || "";
+  const matched = findPaymentChoice(usable, preferred);
+  return matched ? paymentChoiceKey(matched) : usable[0] ? paymentChoiceKey(usable[0]) : "";
 }
 export function PaymentLimitNotice({ gateways, amountCents }: { gateways: PaymentGateway[]; amountCents: number }) {
   const blocked = gateways.filter((g) => gatewayOverLimit(g, amountCents));
   if (!blocked.length) return null;
-  const names = blocked.map((g) => `${g.label || g.name}单笔限额 ¥${money(g.max_amount_cents || 0)}`).join("、");
+  const grouped: { key: string; labels: string[]; limit: number }[] = [];
+  for (const g of blocked) {
+    const limit = g.max_amount_cents || 0;
+    const key = `${g.code}:${limit}`;
+    const label = g.label || g.name;
+    const existing = grouped.find((item) => item.key === key);
+    if (existing) existing.labels.push(label);
+    else grouped.push({ key, labels: [label], limit });
+  }
+  const names = grouped
+    .map((item) => `${item.labels.join("、")}单笔限额 ¥${money(item.limit)}`)
+    .join("、");
   const allBlocked = blocked.length === gateways.length;
   return (
     <div className="payment-limit-note">
@@ -274,13 +292,14 @@ export function PaymentChoices({ gateways, value, onChange, disabled = false, na
       <legend>支付方式</legend>
       <div className="payment-choices-grid">
         {gateways.map((g) => {
+          const choice = paymentChoiceKey(g);
           const over = gatewayOverLimit(g, amountCents);
           return (
-            <label className={`payment-choice ${value === g.code ? "is-selected" : ""} ${over ? "is-disabled" : ""}`} key={g.code}>
-              <input type="radio" name={name} value={g.code} checked={value === g.code} disabled={over} onChange={() => onChange(g.code)} />
-              <PaymentLogo code={g.payment_type && ["alipay", "usdt"].includes(g.payment_type) ? g.payment_type : g.code} logoUrl={g.logo_url} size={32} />
+            <label className={`payment-choice ${value === choice ? "is-selected" : ""} ${over ? "is-disabled" : ""}`} key={choice}>
+              <input type="radio" name={name} value={choice} checked={value === choice} disabled={over} onChange={() => onChange(choice)} />
+              <PaymentLogo code={paymentMethodLogoCode(g)} logoUrl={g.logo_url} size={32} />
               <strong>{g.label || g.name}</strong>
-              <i className="payment-choice-check" aria-hidden="true">{value === g.code && <Check size={12} strokeWidth={3} />}</i>
+              <i className="payment-choice-check" aria-hidden="true">{value === choice && <Check size={12} strokeWidth={3} />}</i>
             </label>
           );
         })}
@@ -341,20 +360,21 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
       });
     return () => ctrl.abort();
   }, [revision, order.order_no, order.total_cents, initialGateway]);
-  const selected = gateways?.find((g) => g.code === gateway);
+  const selected = gateways ? findPaymentChoice(gateways, gateway) : undefined;
   const estimate = cashierEstimate(order.total_cents, selected);
   async function pay() {
-    if (busy) return;
+    if (busy || !selected) return;
     setBusy(true);
     setError("");
     let cashier: Window | null = null;
     try {
-      rememberPayment(order, gateway);
-      if (["niuniupay", "epay"].includes(gateway)) cashier = openCashierWindow(order.order_no);
+      rememberPayment(order, paymentChoiceKey(selected));
+      if (["niuniupay", "epay"].includes(selected.code)) cashier = openCashierWindow(order.order_no);
       const result = await startPayment(
         order.order_no,
-        gateway,
+        selected.code,
         order.contact || "",
+        selected.payment_type || "",
       );
       if (result.type === "qr") {
         if (cashier) closeCashierWindow(order.order_no);
@@ -459,7 +479,7 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
         type="button"
         className="button button-primary full-width"
         onClick={pay}
-        disabled={busy || !gateway}
+        disabled={busy || !selected}
       >
         {busy ? (
           <LoaderCircle className="spin" size={17} />
@@ -469,11 +489,11 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
         {!gateways
           ? "正在加载支付方式…"
           : gateways.length
-            ? !gateway
+            ? !selected
               ? "请联系客服下单"
               : paymentQR
               ? "重新显示付款码"
-              : ["niuniupay", "epay"].includes(gateway)
+              : ["niuniupay", "epay"].includes(selected.code)
                 ? hasCashierWindow(order.order_no) ? "重新打开付款窗口" : "打开收银台（新窗口）"
                 : "前往安全收银台"
             : "暂无可用支付方式"}

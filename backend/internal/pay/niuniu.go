@@ -21,11 +21,72 @@ func (g *Niuniu) Name() string                { return model.GatewayNiuniu }
 
 var niuniuPID = regexp.MustCompile(`^[1-9][0-9]*$`)
 
+// ErrPaymentTypeNotEnabled 表示顾客请求的支付方式未在后台启用。
+var ErrPaymentTypeNotEnabled = errors.New("牛牛支付未启用所选支付方式")
+
+var niuniuTypeLabels = map[string]string{
+	"alipay":    "支付宝",
+	"wxpay":     "微信支付",
+	"qqpay":     "QQ 钱包",
+	"bank":      "银联支付",
+	"jdpay":     "京东支付",
+	"paypal":    "PayPal",
+	"douyinpay": "抖音支付",
+}
+
+// NiuniuTypeLabel 返回牛牛支付 V1 文档定义支付方式的中文名称。
+func NiuniuTypeLabel(kind string) string {
+	if label, ok := niuniuTypeLabels[kind]; ok {
+		return label
+	}
+	return kind
+}
+
+// NiuniuPaymentTypes 解析并校验牛牛支付配置的多选支付方式列表（逗号分隔）。
+// 空值默认回退为 alipay，兼容旧配置。
+func NiuniuPaymentTypes(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{"alipay"}, nil
+	}
+	types := []string{}
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		kind := strings.TrimSpace(part)
+		if _, ok := niuniuTypeLabels[kind]; !ok || seen[kind] {
+			return nil, errors.New("牛牛支付类型须为 V1 接口支持且不重复的支付方式")
+		}
+		seen[kind] = true
+		types = append(types, kind)
+	}
+	return types, nil
+}
+
+// ResolveNiuniuPaymentType 根据商户已启用的支付方式解析本次下单类型。
+func ResolveNiuniuPaymentType(configured, requested string) (string, error) {
+	types, err := NiuniuPaymentTypes(configured)
+	if err != nil {
+		return "", err
+	}
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return types[0], nil
+	}
+	for _, t := range types {
+		if t == requested {
+			return requested, nil
+		}
+	}
+	return "", ErrPaymentTypeNotEnabled
+}
+
 func ValidateNiuniuConfig(cfg map[string]string) error {
-	switch cfg["type"] {
-	case "", "alipay", "wxpay", "qqpay", "bank", "jdpay", "paypal", "douyinpay":
-	default:
-		return errors.New("牛牛支付类型不受 V1 接口支持")
+	types, err := NiuniuPaymentTypes(cfg["type"])
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg["type"]) != "" {
+		cfg["type"] = strings.Join(types, ",")
 	}
 	if cfg["pid"] != "" && !niuniuPID.MatchString(cfg["pid"]) {
 		return errors.New("牛牛支付商户 ID 须为正整数")
@@ -62,9 +123,9 @@ func (g *Niuniu) CreateOrder(ctx context.Context, req *CreateReq) (*CreateResp, 
 	if req.OrderNo == "" || len(req.OrderNo) > 32 || req.AmountCents <= 0 || strings.TrimSpace(req.Subject) == "" || !epayCallbackURL(req.Extra["notify_url"]) || !epayCallbackURL(req.Extra["return_url"]) {
 		return nil, errors.New("牛牛支付订单或通知地址无效")
 	}
-	kind := cfg["type"]
-	if kind == "" {
-		kind = "alipay"
+	kind, err := ResolveNiuniuPaymentType(cfg["type"], req.Extra["payment_type"])
+	if err != nil {
+		return nil, err
 	}
 	subject := req.Subject
 	for len(subject) > 127 {
@@ -90,9 +151,9 @@ func (g *Niuniu) CreateOrder(ctx context.Context, req *CreateReq) (*CreateResp, 
 	}
 	if cfg["mode"] != "mapi" {
 		if cfg["submit_method"] == "get" {
-			return &CreateResp{PayURL: endpoint + "?" + form.Encode(), Type: "url"}, nil
+			return &CreateResp{PayURL: endpoint + "?" + form.Encode(), Type: "url", PaymentType: kind}, nil
 		}
-		return &CreateResp{PayURL: endpoint, Form: p, Type: "form"}, nil
+		return &CreateResp{PayURL: endpoint, Form: p, Type: "form", PaymentType: kind}, nil
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -118,15 +179,15 @@ func (g *Niuniu) CreateOrder(ctx context.Context, req *CreateReq) (*CreateResp, 
 		if e != nil || !epayHTTPURL(u) {
 			return nil, errors.New("牛牛支付收银台地址无效")
 		}
-		return &CreateResp{ProviderID: result.Trade, PayURL: result.URL, Type: "url"}, nil
+		return &CreateResp{ProviderID: result.Trade, PayURL: result.URL, Type: "url", PaymentType: kind}, nil
 	}
 	if result.QR != "" && len(result.QR) <= 4096 {
-		return &CreateResp{ProviderID: result.Trade, QRCode: result.QR, Type: "qr"}, nil
+		return &CreateResp{ProviderID: result.Trade, QRCode: result.QR, Type: "qr", PaymentType: kind}, nil
 	}
 	if len(result.Scheme) <= 4096 {
 		u, e := url.Parse(result.Scheme)
 		if e == nil && u.Scheme == "weixin" && u.Host == "dl" && u.Path == "/business/" && u.User == nil && u.Fragment == "" && u.Query().Get("ticket") != "" {
-			return &CreateResp{ProviderID: result.Trade, PayURL: result.Scheme, Type: "url"}, nil
+			return &CreateResp{ProviderID: result.Trade, PayURL: result.Scheme, Type: "url", PaymentType: kind}, nil
 		}
 	}
 	return nil, errors.New("牛牛支付未提供可用的收银台或二维码")

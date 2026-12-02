@@ -225,8 +225,9 @@ func (h *Handler) CheckPayment(c *gin.Context) {
 func (h *Handler) Pay(c *gin.Context) {
 	orderNo := c.Param("orderNo")
 	var req struct {
-		Gateway string `json:"gateway"`
-		Contact string `json:"contact"`
+		Gateway     string `json:"gateway"`
+		PaymentType string `json:"payment_type"`
+		Contact     string `json:"contact"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, 400, "参数错误")
@@ -269,14 +270,15 @@ func (h *Handler) Pay(c *gin.Context) {
 		OrderNo: order.OrderNo, AmountCents: order.TotalCents,
 		ClientIP: c.ClientIP(),
 		Extra: map[string]string{
-			"notify_url": strings.TrimRight(notifyBase, "/") + "/" + req.Gateway,
-			"return_url": returnURL,
-			"device":     paymentDevice(c.GetHeader("User-Agent")),
+			"notify_url":   strings.TrimRight(notifyBase, "/") + "/" + req.Gateway,
+			"return_url":   returnURL,
+			"device":       paymentDevice(c.GetHeader("User-Agent")),
+			"payment_type": strings.TrimSpace(req.PaymentType),
 		},
 	}
 	resp, err := h.publicService(c).CreateCheckout(c.Request.Context(), req.Gateway, createReq)
 	if err != nil {
-		if errors.Is(err, pay.ErrStripeAmountTooSmall) || errors.Is(err, service.ErrGatewayAmountLimit) {
+		if errors.Is(err, pay.ErrStripeAmountTooSmall) || errors.Is(err, service.ErrGatewayAmountLimit) || errors.Is(err, pay.ErrPaymentTypeNotEnabled) || errors.Is(err, service.ErrCheckoutMethodLocked) {
 			response.Error(c, http.StatusBadRequest, err.Error())
 			return
 		}
