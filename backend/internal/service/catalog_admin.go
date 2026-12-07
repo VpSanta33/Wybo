@@ -9,7 +9,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var ErrCategoryName = errors.New("分类名称需要 1–64 字节")
+const (
+	minCategorySort = -999999
+	maxCategorySort = 999999
+)
+
+var (
+	ErrCategoryName = errors.New("分类名称需要 1–64 字节")
+	ErrCategorySort = errors.New("分类权重须为 -999999 到 999999 之间的整数")
+)
 
 func categoryName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -19,10 +27,20 @@ func categoryName(name string) (string, error) {
 	return name, nil
 }
 
+func validCategorySort(sort int) error {
+	if sort < minCategorySort || sort > maxCategorySort {
+		return ErrCategorySort
+	}
+	return nil
+}
+
 // CreateCategory 新增分类
 func (s *Service) CreateCategory(name string, sort int) (*model.Category, error) {
 	name, err := categoryName(name)
 	if err != nil {
+		return nil, err
+	}
+	if err := validCategorySort(sort); err != nil {
 		return nil, err
 	}
 	c := &model.Category{Name: name, Sort: sort, Enabled: true}

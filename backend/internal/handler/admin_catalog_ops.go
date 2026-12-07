@@ -72,7 +72,7 @@ func (h *Handler) AdminUpdateCategory(c *gin.Context) {
 	switch {
 	case err == nil:
 		response.OK(c, nil)
-	case errors.Is(err, service.ErrCategoryName):
+	case errors.Is(err, service.ErrCategoryName), errors.Is(err, service.ErrCategorySort):
 		response.Error(c, 400, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Error(c, 404, "分类不存在，请刷新后重试")

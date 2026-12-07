@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wybo/backend/internal/model"
@@ -15,12 +16,16 @@ func (h *Handler) AdminCreateCategory(c *gin.Context) {
 		Name string `json:"name"`
 		Sort int    `json:"sort"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Name == "" {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误，请检查分类名称与整数权重")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
 		response.Error(c, 400, "分类名必填")
 		return
 	}
 	cat, err := h.svc.CreateCategory(req.Name, req.Sort)
-	if errors.Is(err, service.ErrCategoryName) {
+	if errors.Is(err, service.ErrCategoryName) || errors.Is(err, service.ErrCategorySort) {
 		response.Error(c, 400, err.Error())
 		return
 	}

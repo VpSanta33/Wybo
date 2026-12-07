@@ -118,6 +118,59 @@ func TestCategoryRenamePreservesSettingsAndProducts(t *testing.T) {
 	}
 }
 
+func TestCategorySortWeightOrderingAndValidation(t *testing.T) {
+	s, db, _ := productPricingFixture(t, 100)
+	must(t, db.AutoMigrate(&model.Category{}))
+
+	for _, bad := range []int{minCategorySort - 1, maxCategorySort + 1} {
+		if _, err := s.CreateCategory("超限分类", bad); !errors.Is(err, ErrCategorySort) {
+			t.Fatalf("CreateCategory(%d) = %v, want ErrCategorySort", bad, err)
+		}
+	}
+
+	c20, err := s.CreateCategory("权重20", 20)
+	must(t, err)
+	c10a, err := s.CreateCategory("权重10甲", 10)
+	must(t, err)
+	cNeg, err := s.CreateCategory("置顶负5", -5)
+	must(t, err)
+	c10b, err := s.CreateCategory("权重10乙", 10)
+	must(t, err)
+
+	assertOrder := func(want ...uint) {
+		t.Helper()
+		for _, rows := range []struct {
+			label string
+			fetch func() ([]model.Category, error)
+		}{
+			{"admin", s.AdminCategories},
+			{"public", s.ListCategories},
+		} {
+			list, err := rows.fetch()
+			must(t, err)
+			if len(list) != len(want) {
+				t.Fatalf("%s count = %d, want %d", rows.label, len(list), len(want))
+			}
+			for i, id := range want {
+				if list[i].ID != id {
+					t.Fatalf("%s order[%d] = %d, want %d (%+v)", rows.label, i, list[i].ID, id, list)
+				}
+			}
+		}
+	}
+
+	assertOrder(cNeg.ID, c10a.ID, c10b.ID, c20.ID)
+
+	badSort := maxCategorySort + 1
+	if err := s.UpdateCategory(c20.ID, c20.Name, &badSort, nil); !errors.Is(err, ErrCategorySort) {
+		t.Fatalf("UpdateCategory invalid sort = %v, want ErrCategorySort", err)
+	}
+
+	top := -10
+	must(t, s.UpdateCategory(c20.ID, c20.Name, &top, nil))
+	assertOrder(c20.ID, cNeg.ID, c10a.ID, c10b.ID)
+}
+
 func TestCatalogDeletionProtectsBusinessRecords(t *testing.T) {
 	s, db, p := operationsFixture(t)
 	must(t, db.Create(&model.Category{ID: p.CategoryID, Name: "existing"}).Error)

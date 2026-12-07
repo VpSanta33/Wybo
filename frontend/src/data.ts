@@ -32,6 +32,7 @@ export interface Product {
 export interface Category {
   id: number;
   name: string;
+  sort?: number;
 }
 
 export const demoCategories: Category[] = [

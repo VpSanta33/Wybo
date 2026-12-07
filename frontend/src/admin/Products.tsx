@@ -352,7 +352,12 @@ export default function Products({
   const [edit, setEdit] = useState<AdminProduct | null | undefined>(undefined);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("");
-  const [renaming, setRenaming] = useState<Pick<AdminCategory, "id" | "name"> | null>(null);
+  const [newCategorySort, setNewCategorySort] = useState("0");
+  const [editingCategory, setEditingCategory] = useState<{
+    id: number;
+    name: string;
+    sort: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<{
@@ -390,32 +395,48 @@ export default function Products({
       setDeleteBusy(false);
     }
   }
+  function parseCategorySort(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (trimmed === "") return 0;
+    if (!/^-?\d+$/.test(trimmed)) return null;
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < -999999 || value > 999999) return null;
+    return value;
+  }
   async function categorySave(e: FormEvent) {
     e.preventDefault();
     if (busy || !can("catalog.write")) return;
-    const name = (renaming?.name ?? newCategory).trim();
+    const name = (editingCategory?.name ?? newCategory).trim();
     if (!name) return;
+    const sort = parseCategorySort(editingCategory?.sort ?? newCategorySort);
+    if (sort === null) {
+      setError("分类权重须为 -999999 到 999999 之间的整数");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await adminApi(renaming ? `/categories/${renaming.id}` : "/categories", {
-        method: renaming ? "PUT" : "POST",
-        body: JSON.stringify({ name }),
+      await adminApi(editingCategory ? `/categories/${editingCategory.id}` : "/categories", {
+        method: editingCategory ? "PUT" : "POST",
+        body: JSON.stringify({ name, sort }),
       });
-      if (renaming) setRenaming(null);
-      else setNewCategory("");
+      if (editingCategory) setEditingCategory(null);
+      else {
+        setNewCategory("");
+        setNewCategorySort("0");
+      }
       c.reload();
-      notify(renaming ? "分类名称已保存" : "分类已添加");
+      notify(editingCategory ? "分类已保存" : "分类已添加");
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  function closeRename() {
+  function closeCategoryEdit() {
     if (busy) return;
     setError("");
-    setRenaming(null);
+    setEditingCategory(null);
   }
   if ((q.loading && !q.data) || (c.loading && !c.data)) return <Busy />;
   if (q.error || c.error)
@@ -643,14 +664,15 @@ export default function Products({
           <div className="a-editor">
             <span className="a-eyebrow">CATEGORIES</span>
             <h2>商品分类</h2>
-            <p>用于前台顶部分类和商品归属。</p>
-            {!renaming && error && <Banner>{error}</Banner>}
+            <p>用于前台顶部分类和商品归属。权重数字越低，排名越靠前（同权重按创建顺序）。</p>
+            {!editingCategory && error && <Banner>{error}</Banner>}
             <div className="a-category-list">
               {c.data?.map((x) => (
                 <div key={x.id}>
                   <span>
                     <FolderPlus size={16} />
                     {x.name}
+                    <small className="a-category-sort">权重 {x.sort}</small>
                   </span>
                   <div className="a-catalog-actions">
                     <Status
@@ -659,15 +681,19 @@ export default function Products({
                     />
                     <button
                       className="a-table-button"
-                      aria-label={`改名 ${x.name}`}
+                      aria-label={`编辑分类 ${x.name}`}
                       disabled={busy || deleteBusy || !can("catalog.write")}
                       onClick={() => {
                         setError("");
-                        setRenaming({ id: x.id, name: x.name });
+                        setEditingCategory({
+                          id: x.id,
+                          name: x.name,
+                          sort: String(x.sort),
+                        });
                       }}
                     >
                       <Pencil size={14} />
-                      改名
+                      编辑
                     </button>
                     <button
                       className="a-table-button a-danger-text"
@@ -683,15 +709,28 @@ export default function Products({
               ))}
             </div>
             <form onSubmit={categorySave}>
-              <Field label="新增分类名称">
-                <input
-                  required
-                  maxLength={64}
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                  placeholder="例如 Gemini"
-                />
-              </Field>
+              <div className="a-category-form-grid">
+                <Field label="新增分类名称">
+                  <input
+                    required
+                    maxLength={64}
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    placeholder="例如 Gemini"
+                  />
+                </Field>
+                <Field label="权重" hint="数字越低越靠前">
+                  <input
+                    type="number"
+                    min={-999999}
+                    max={999999}
+                    step={1}
+                    value={newCategorySort}
+                    onChange={(e) => setNewCategorySort(e.target.value)}
+                    placeholder="0"
+                  />
+                </Field>
+              </div>
               <button className="a-button primary" disabled={busy || !newCategory.trim()}>
                 <Plus size={15} />
                 添加分类
@@ -700,28 +739,44 @@ export default function Products({
           </div>
         </Modal>
       )}
-      {renaming && (
-        <Modal title="修改分类名称" onClose={closeRename}>
+      {editingCategory && (
+        <Modal title="编辑分类" onClose={closeCategoryEdit}>
           <form className="a-editor" onSubmit={categorySave}>
-            <h2>修改分类名称</h2>
+            <h2>编辑分类</h2>
             <Field label="分类名称">
               <input
                 autoFocus
                 required
                 maxLength={64}
                 disabled={busy}
-                value={renaming.name}
-                onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
+                value={editingCategory.name}
+                onChange={(e) =>
+                  setEditingCategory({ ...editingCategory, name: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="权重" hint="数字越低，排名越靠前；默认 0，可填负数置顶。">
+              <input
+                type="number"
+                required
+                min={-999999}
+                max={999999}
+                step={1}
+                disabled={busy}
+                value={editingCategory.sort}
+                onChange={(e) =>
+                  setEditingCategory({ ...editingCategory, sort: e.target.value })
+                }
               />
             </Field>
             {error && <Banner>{error}</Banner>}
             <div className="a-form-actions">
-              <button type="button" className="a-button" disabled={busy} onClick={closeRename}>
+              <button type="button" className="a-button" disabled={busy} onClick={closeCategoryEdit}>
                 取消
               </button>
-              <button className="a-button primary" disabled={busy || !renaming.name.trim()}>
+              <button className="a-button primary" disabled={busy || !editingCategory.name.trim()}>
                 {busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
-                保存名称
+                保存分类
               </button>
             </div>
           </form>

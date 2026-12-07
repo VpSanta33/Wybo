@@ -115,6 +115,9 @@ func (s *Service) UpdateCategory(id uint, name string, sort *int, enabled *bool)
 	}
 	fields := map[string]interface{}{"name": name}
 	if sort != nil {
+		if err := validCategorySort(*sort); err != nil {
+			return err
+		}
 		fields["sort"] = *sort
 	}
 	if enabled != nil {
