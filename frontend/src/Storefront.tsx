@@ -34,7 +34,7 @@ import {
   Waves,
   Zap,
 } from "lucide-react";
-import { api, track, createOrder, type Catalog, type ShopOrder, type PaymentGateway } from "./api";
+import { agentCode, api, track, createOrder, type Catalog, type ShopOrder, type PaymentGateway } from "./api";
 import { money, type Category, type Product } from "./data";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
@@ -43,6 +43,7 @@ import ProductVisual, { BrandImage, ProductThumbnail } from "./ProductVisual";
 import ProductInformation from "./ProductInformation";
 import { pricePending, productBrand } from "./productBrands";
 import { CashierFeeNotice, ErrorMessage, Modal, OrderSummary, PaymentAction, PaymentChoices, PaymentLimitNotice, payableGateway } from "./components";
+import { matchGuideSlugForProduct, usePublicGuides } from "./GuideArticle";
 import { cashierEstimate, findPaymentChoice, paymentChoiceKey } from "./payments";
 import CheckoutVerification, {
   type VerificationState,
@@ -278,8 +279,10 @@ export default function Storefront({
     token: "",
   });
   const [verificationRevision, setVerificationRevision] = useState(0);
+  const [related, setRelated] = useState<{ id: number; name: string; price_cents: number }[]>([]);
   const resultRef = useRef<HTMLHeadingElement>(null);
   const demo = catalog?.demo ?? true;
+  const topicGuides = usePublicGuides(!demo);
   const hasCatalogItems = !catalog || catalog.products.length > 0;
   const catalogError = catalog && !catalog.demo && !catalog.site ? catalog.notice : "";
   useEffect(() => {
@@ -326,6 +329,26 @@ export default function Storefront({
       track("visit");
     }
   }, [product?.id, demo]);
+  useEffect(() => {
+    if (!detail || !product || demo) {
+      setRelated([]);
+      return;
+    }
+    const controller = new AbortController();
+    api<{ list: { id: number; name: string; price_cents: number }[] }>(
+      `/products?category_id=${product.category_id}&size=13&agent=${encodeURIComponent(agentCode())}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRelated((res.list || []).filter((item) => item.id !== product.id).slice(0, 12));
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRelated([]);
+      });
+    return () => controller.abort();
+  }, [detail, product?.id, product?.category_id, demo]);
   const paused =
     catalog?.site?.is_station === "true" &&
     catalog?.site?.station_status !== "active";
@@ -855,8 +878,52 @@ export default function Storefront({
         <details className="container catalog-links">
           <summary>全部商品（{catalog.products.length}）</summary>
           <ul>{catalog.products.map((p) => <li key={p.id}><Link to={`/p/${p.id}`}>{p.name}</Link></li>)}</ul>
+          {topicGuides.length > 0 && (
+            <div className="catalog-guide-links">
+              <span>选购指南：</span>
+              {topicGuides.map((g) => (
+                <Link key={g.slug} to={`/guides/${g.slug}`}>{g.short_title}</Link>
+              ))}
+            </div>
+          )}
         </details>
       )}
+      {detail && product && (() => {
+        const matchedSlug = matchGuideSlugForProduct(product.name);
+        const matchedGuide = matchedSlug
+          ? topicGuides.find((g) => g.slug === matchedSlug)
+          : undefined;
+        if (!matchedGuide && related.length === 0) return null;
+        return (
+          <section className="container catalog-links related-products" aria-label="相关套餐与指南">
+            {matchedGuide && (
+              <div className="related-guide-banner">
+                <BookOpen size={16} aria-hidden="true" />
+                <span>拿不准选哪个档位？</span>
+                <Link to={`/guides/${matchedGuide.slug}`}>
+                  阅读《{matchedGuide.short_title}》
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+            )}
+            {related.length > 0 && (
+              <>
+                <h2>{activeCategory ? `${activeCategory.name} · 其他套餐` : "同分类其他套餐"}</h2>
+                <ul>
+                  {related.map((item) => (
+                    <li key={item.id}>
+                      <Link to={`/p/${item.id}`}>
+                        {item.name}
+                        {item.price_cents > 0 && <small> ¥{money(item.price_cents)}</small>}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        );
+      })()}
 
       {review && product && (
         <Modal

@@ -109,6 +109,10 @@ server {
     root /opt/wybo/current/frontend;
     index index.html;
     client_max_body_size 6m;
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript application/xml image/svg+xml;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
@@ -139,7 +143,7 @@ server {
         expires 1y;
         add_header Cache-Control "public, immutable";
     }
-    location ~ ^/(?:$|guide/?$|p(?:/|$)|robots[.]txt$|sitemap[.]xml$) {
+    location ~ ^/(?:$|guide/?$|guides(?:/|$)|p(?:/|$)|robots[.]txt$|sitemap[.]xml$) {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;

@@ -321,7 +321,7 @@ function SettingsForm({
                     {input(
                       "site_name",
                       "网站名称",
-                      "最多 60 个字，用于网页标题与店铺名称。",
+                      "建议填写简短品牌名（如「泡泡铺」），用于店铺抬头与商品页标题后缀；SEO 关键词请填在下方「首页 SEO 标题」。",
                       "text",
                       60,
                     )}
@@ -378,7 +378,7 @@ function SettingsForm({
                     "text",
                     120,
                   )}
-                  <Field label="网站简介" hint="显示在商店首页，也是搜索引擎和分享预览使用的首页摘要。">
+                  <Field label="网站简介" hint="显示在商店首页，也是 Google 搜索摘要；建议写成 60–140 字的自然句子，避免纯关键词堆砌。">
                     <textarea
                       rows={2}
                       maxLength={500}
@@ -386,6 +386,42 @@ function SettingsForm({
                       onChange={(e) => set("site_desc", e.target.value)}
                     />
                   </Field>
+                  {(() => {
+                    const brandName = (v.site_name || "泡泡铺").trim();
+                    const previewTitle =
+                      v.site_seo_title?.trim() || `${brandName} · 数字商品商店`;
+                    const previewDesc =
+                      v.site_desc?.trim() ||
+                      "数字商品、会员服务与兑换码，支持在线下单和订单查询。";
+                    const previewUrl = (
+                      v.site_url || window.location.origin
+                    ).replace(/\/$/, "");
+                    const titleLen = [...previewTitle].length;
+                    const descLen = [...previewDesc].length;
+                    const nameTooLong = [...brandName].length > 15;
+                    return (
+                      <div className="a-seo-preview" aria-label="Google 搜索结果预览">
+                        <div className="a-seo-preview-head">
+                          <span>Google 搜索结果预览</span>
+                          <small>
+                            标题 {titleLen} 字{titleLen > 60 ? "（偏长）" : ""} · 摘要{" "}
+                            {descLen} 字{descLen > 150 ? "（将被截断）" : ""}
+                          </small>
+                        </div>
+                        <div className="a-seo-preview-url">
+                          <strong>{brandName}</strong>
+                          <span>{previewUrl}</span>
+                        </div>
+                        <p className="a-seo-preview-title">{previewTitle}</p>
+                        <p className="a-seo-preview-desc">{previewDesc}</p>
+                        <small className="a-seo-preview-sub">
+                          商品页标题示例：ChatGPT Plus 一个月 · {brandName}
+                          {nameTooLong &&
+                            "（提示：网站名称偏长，建议恢复为简短品牌名，把关键词填在「首页 SEO 标题」）"}
+                        </small>
+                      </div>
+                    );
+                  })()}
                   {input("announcement", "首页公告")}
                   {input("site_footer", "页脚文案")}
                   {input(

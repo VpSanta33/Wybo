@@ -32,6 +32,7 @@ import { faqs } from "./data";
 import OrderResult from "./OrderResult";
 import { ErrorMessage, Modal } from "./components";
 import Storefront from "./Storefront";
+import GuideArticle, { usePublicGuides } from "./GuideArticle";
 import { isProductPath } from "./metadata";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
@@ -147,6 +148,10 @@ function App() {
                 demo={demoMode}
               />
             }
+          />
+          <Route
+            path="/guides/:slug"
+            element={<GuideArticle onHelp={() => setInfo("help")} />}
           />
           <Route
             path="*"
@@ -590,6 +595,7 @@ function Faq({ items }: { items: typeof faqs }) {
 }
 
 function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
+  const topicGuides = usePublicGuides(!demo);
   const steps = [
     {
       icon: ShoppingBag,
@@ -650,6 +656,25 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
             : "订单号和下单时填写的联系方式是找回卡密的凭证。付款完成后，请返回订单查询页刷新状态，卡密以实际到账结果为准。"}
         </p>
       </div>
+      {topicGuides.length > 0 && (
+        <section className="guide-topics-section" aria-label="热门套餐选购指南">
+          <div className="guide-faq-heading">
+            <h2>热门套餐选购与对比指南</h2>
+          </div>
+          <div className="guide-topic-grid">
+            {topicGuides.map((g) => (
+              <Link className="guide-topic-card" key={g.slug} to={`/guides/${g.slug}`}>
+                <strong>{g.short_title}</strong>
+                <p>{g.description}</p>
+                <span>
+                  查看实时对比（{g.count} 个套餐）
+                  <ArrowRight size={14} aria-hidden="true" />
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="guide-faq-heading">
         <h2>常见问题解答</h2>
       </div>

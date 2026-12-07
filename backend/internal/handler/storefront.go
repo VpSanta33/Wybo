@@ -46,13 +46,45 @@ func (h *Handler) storefrontTemplate() (*template.Template, error) {
 }
 
 type pageMetadata struct {
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	URL         string         `json:"url"`
-	Image       string         `json:"image"`
-	Type        string         `json:"type"`
-	Indexable   bool           `json:"indexable"`
-	Structured  map[string]any `json:"structured,omitempty"`
+	Title         string         `json:"title"`
+	Description   string         `json:"description"`
+	URL           string         `json:"url"`
+	Image         string         `json:"image"`
+	Type          string         `json:"type"`
+	PriceAmount   string         `json:"price_amount,omitempty"`
+	PriceCurrency string         `json:"price_currency,omitempty"`
+	Indexable     bool           `json:"indexable"`
+	Structured    map[string]any `json:"structured,omitempty"`
+	Breadcrumb    map[string]any `json:"breadcrumb,omitempty"`
+}
+
+type catalogueGroup struct {
+	Name  string
+	Links []service.CatalogueLink
+}
+
+type guideFAQ struct {
+	Q string `json:"q"`
+	A string `json:"a"`
+}
+
+var guideFAQs = []guideFAQ{
+	{
+		Q: "如何选购和下单？",
+		A: "选择分类和商品，阅读商品说明，填写接收邮箱并确认数量。核对订单后前往付款，发货方式以商品页面为准。",
+	},
+	{
+		Q: "付款后，在哪里领取卡密？",
+		A: "支付完成后，在「订单查询」中输入订单号与下单时填写的联系方式，即可查看订单状态。已完成的真实订单会展示卡密，请妥善保存，勿向他人透露。",
+	},
+	{
+		Q: "不小心关掉页面，订单还能找回来吗？",
+		A: "可以。当前浏览器会保存最近的订单号，你可以到「订单查询」选中订单并填写原联系方式。如果更换了浏览器，需要手动输入订单号。请在下单后保存好订单号。",
+	},
+	{
+		Q: "购买前，有什么需要注意的？",
+		A: "请仔细阅读商品的适用地区、兑换方式、使用期限和售后说明。数字商品在卡密发放后通常无法撤回，遇到问题可先查看订单状态和购买指南，再通过店铺公布的联系方式联系店主。",
+	},
 }
 
 type storefrontPage struct {
@@ -60,17 +92,35 @@ type storefrontPage struct {
 	Path         string
 	Name         string
 	Favicon      string
+	CategoryName string
 	Heading      string
 	Body         string
+	RedeemGuide  string
 	Price        string
 	Availability string
 	ProductID    uint
 	PaidOrders   int64
 	Cover        string
 	Links        []service.CatalogueLink
+	Groups       []catalogueGroup
+	Related      []service.CatalogueLink
+	Guides       []guideSummary
+	Article      *guideArticle
+	FAQs         []guideFAQ
 }
 
 const guideDescription = "从选择套餐、填写接收邮箱到付款和领取商品，了解下单、查单和兑换流程。"
+
+func breadcrumbList(origin, homeName, currentName, currentURL string) map[string]any {
+	return map[string]any{
+		"@context": "https://schema.org",
+		"@type":    "BreadcrumbList",
+		"itemListElement": []map[string]any{
+			{"@type": "ListItem", "position": 1, "name": homeName, "item": origin + "/"},
+			{"@type": "ListItem", "position": 2, "name": currentName, "item": currentURL},
+		},
+	}
+}
 
 func snippet(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
@@ -80,7 +130,10 @@ func snippet(s string) string {
 	return s
 }
 
-var productPath = regexp.MustCompile(`^/p/([1-9][0-9]*)$`)
+var (
+	productPath = regexp.MustCompile(`^/p/([1-9][0-9]*)$`)
+	guidePath   = regexp.MustCompile(`^/guides/([a-z0-9-]+)$`)
+)
 
 func describePage(svc *service.Service, path string) (storefrontPage, int, error) {
 	site := svc.SiteInfo()
@@ -110,10 +163,126 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 		if err != nil {
 			return p, http.StatusServiceUnavailable, err
 		}
-		p.Links = links
+		cats, err := svc.ListCategories()
+		if err != nil {
+			return p, http.StatusServiceUnavailable, err
+		}
+		byCat := map[uint][]service.CatalogueLink{}
+		for _, item := range links {
+			byCat[item.CategoryID] = append(byCat[item.CategoryID], item)
+		}
+		seenCat := map[uint]bool{}
+		ordered := make([]service.CatalogueLink, 0, len(links))
+		for _, cat := range cats {
+			items := byCat[cat.ID]
+			if len(items) == 0 {
+				continue
+			}
+			seenCat[cat.ID] = true
+			p.Groups = append(p.Groups, catalogueGroup{Name: cat.Name, Links: items})
+			ordered = append(ordered, items...)
+		}
+		var ungrouped []service.CatalogueLink
+		for _, item := range links {
+			if !seenCat[item.CategoryID] {
+				ungrouped = append(ungrouped, item)
+			}
+		}
+		if len(ungrouped) > 0 {
+			p.Groups = append(p.Groups, catalogueGroup{Name: "精选商品", Links: ungrouped})
+			ordered = append(ordered, ungrouped...)
+		}
+		p.Links = ordered
+		if guides, e := activeGuideSummaries(svc); e == nil {
+			p.Guides = guides
+		}
 	case "/guide":
 		p.Heading, p.Body, p.Meta.Title = "购买指南", guideDescription, "购买指南 · "+name
+		p.FAQs = guideFAQs
+		if guides, e := activeGuideSummaries(svc); e == nil {
+			p.Guides = guides
+		}
+		if p.Meta.Indexable {
+			entities := make([]map[string]any, 0, len(guideFAQs))
+			for _, faq := range guideFAQs {
+				entities = append(entities, map[string]any{
+					"@type": "Question",
+					"name":  faq.Q,
+					"acceptedAnswer": map[string]any{
+						"@type": "Answer",
+						"text":  faq.A,
+					},
+				})
+			}
+			p.Meta.Structured = map[string]any{
+				"@context":   "https://schema.org",
+				"@type":      "FAQPage",
+				"mainEntity": entities,
+			}
+			p.Meta.Breadcrumb = breadcrumbList(origin, name, "购买指南", p.Meta.URL)
+		}
 	default:
+		if strings.HasPrefix(path, "/guides/") || path == "/guides" {
+			var art *guideArticle
+			var ok bool
+			var err error
+			if m := guidePath.FindStringSubmatch(path); m != nil {
+				art, ok, err = resolveGuideArticle(svc, m[1])
+			}
+			if err != nil {
+				return p, http.StatusServiceUnavailable, err
+			}
+			if !ok || art == nil {
+				p.Heading, p.Body = "指南不存在", "返回购买指南或商店首页查看当前在售商品。"
+				p.Meta = pageMetadata{Title: p.Heading + " · " + name, Description: p.Body, Type: "website"}
+				return p, http.StatusNotFound, nil
+			}
+			p.Article = art
+			p.Heading = art.Title
+			p.Body = ""
+			p.Meta.Title = art.SEOTitle + " · " + name
+			p.Meta.Description = snippet(art.Description)
+			p.Meta.Type = "article"
+			if p.Meta.Indexable {
+				articleNode := map[string]any{
+					"@type":       "Article",
+					"headline":    art.Title,
+					"description": p.Meta.Description,
+					"url":         p.Meta.URL,
+					"inLanguage":  "zh-CN",
+					"publisher":   map[string]any{"@type": "Organization", "name": name, "url": origin + "/"},
+				}
+				if p.Meta.Image != "" {
+					articleNode["image"] = p.Meta.Image
+				}
+				if art.UpdatedAt != "" {
+					articleNode["dateModified"] = art.UpdatedAt
+				}
+				graph := []any{articleNode}
+				if len(art.FAQs) > 0 {
+					entities := make([]map[string]any, 0, len(art.FAQs))
+					for _, faq := range art.FAQs {
+						entities = append(entities, map[string]any{
+							"@type":          "Question",
+							"name":           faq.Q,
+							"acceptedAnswer": map[string]any{"@type": "Answer", "text": faq.A},
+						})
+					}
+					graph = append(graph, map[string]any{"@type": "FAQPage", "mainEntity": entities})
+				}
+				p.Meta.Structured = map[string]any{"@context": "https://schema.org", "@graph": graph}
+				p.Meta.Breadcrumb = map[string]any{
+					"@context": "https://schema.org",
+					"@type":    "BreadcrumbList",
+					"itemListElement": []map[string]any{
+						{"@type": "ListItem", "position": 1, "name": name, "item": origin + "/"},
+						{"@type": "ListItem", "position": 2, "name": "购买指南", "item": origin + "/guide"},
+						{"@type": "ListItem", "position": 3, "name": art.ShortTitle, "item": p.Meta.URL},
+					},
+				}
+			}
+			return p, http.StatusOK, nil
+		}
 		var prod *model.Product
 		var err error
 		if m := productPath.FindStringSubmatch(path); m != nil {
@@ -130,16 +299,43 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 			return p, http.StatusNotFound, nil
 		}
 		p.ProductID = prod.ID
-		p.Heading, p.Body, p.Cover = prod.Name, prod.Description, prod.Cover
+		p.Heading, p.Body, p.Cover, p.RedeemGuide = prod.Name, prod.Description, prod.Cover, strings.TrimSpace(prod.RedeemGuide)
 		p.Meta.Title, p.Meta.Type = prod.Name+" · "+name, "product"
 		if p.Body == "" {
 			p.Body = "在" + name + "查看" + prod.Name + "的售价、发货方式与购买说明。"
 		}
+		if cats, e := svc.ListCategories(); e == nil {
+			for _, cat := range cats {
+				if cat.ID == prod.CategoryID {
+					p.CategoryName = cat.Name
+					break
+				}
+			}
+		}
+		if related, e := svc.RelatedLinks(prod.CategoryID, prod.ID, 12); e == nil {
+			p.Related = related
+		}
+		p.Guides = matchingGuidesForProduct(*prod)
 		if origin != "" && p.Cover != "" {
 			p.Meta.Image = origin + p.Cover
 		}
-		item := map[string]any{"@context": "https://schema.org", "@type": "Product", "name": prod.Name, "description": p.Body, "url": p.Meta.URL}
-		if p.Cover != "" {
+		brandName := p.CategoryName
+		if brandName == "" {
+			brandName = name
+		}
+		item := map[string]any{
+			"@context":    "https://schema.org",
+			"@type":       "Product",
+			"name":        prod.Name,
+			"sku":         fmt.Sprintf("P%d", prod.ID),
+			"description": p.Body,
+			"url":         p.Meta.URL,
+			"brand":       map[string]any{"@type": "Brand", "name": brandName},
+		}
+		if p.CategoryName != "" {
+			item["category"] = p.CategoryName
+		}
+		if p.Meta.Image != "" {
 			item["image"] = p.Meta.Image
 		}
 		switch {
@@ -156,14 +352,25 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 		if prod.PriceCents > 0 {
 			price := fmt.Sprintf("%d.%02d", prod.PriceCents/100, prod.PriceCents%100)
 			p.Price = "¥" + price
+			p.Meta.PriceAmount = price
+			p.Meta.PriceCurrency = "CNY"
 			availability := "OutOfStock"
 			if prod.DeliveryMode == model.DeliveryManual || prod.Stock > 0 {
 				availability = "InStock"
 			}
-			item["offers"] = map[string]any{"@type": "Offer", "url": p.Meta.URL, "priceCurrency": "CNY", "price": price, "availability": "https://schema.org/" + availability}
+			item["offers"] = map[string]any{
+				"@type":         "Offer",
+				"url":           p.Meta.URL,
+				"priceCurrency": "CNY",
+				"price":         price,
+				"itemCondition": "https://schema.org/NewCondition",
+				"availability":  "https://schema.org/" + availability,
+				"seller":        map[string]any{"@type": "Organization", "name": name},
+			}
 		}
 		if p.Meta.Indexable && prod.PriceCents > 0 {
 			p.Meta.Structured = item
+			p.Meta.Breadcrumb = breadcrumbList(origin, name, prod.Name, p.Meta.URL)
 		}
 	}
 	p.Meta.Description = snippet(p.Body)

@@ -76,6 +76,11 @@ func (h *Handler) Sitemap(c *gin.Context) {
 				homeMod = latest.UTC().Format(time.RFC3339)
 			}
 			d.URLs = []sitemapLocation{{URL: origin + "/", LastMod: homeMod}, {URL: origin + "/guide"}}
+			if guides, ge := activeGuideSummaries(svc); ge == nil {
+				for _, g := range guides {
+					d.URLs = append(d.URLs, sitemapLocation{URL: origin + "/guides/" + g.Slug, LastMod: g.LastMod})
+				}
+			}
 		}
 		for _, item := range items {
 			mod := ""

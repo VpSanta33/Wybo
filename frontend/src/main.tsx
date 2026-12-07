@@ -4,7 +4,7 @@ import { BrowserRouter, useLocation } from "react-router-dom";
 import App from "./App";
 import "./styles.css";
 import { SiteProvider, useSite } from "./Site";
-import { isProductPath } from "./metadata";
+import { isGuidePath, isProductPath } from "./metadata";
 
 const StationApp = lazy(() => import("./StationApp"));
 const StationActivate = lazy(() =>
@@ -47,7 +47,7 @@ function Entry() {
         <StationActivate />
       </Suspense>
     );
-  if (["/", "/orders", "/guide"].includes(pathname) || isProductPath(pathname)) return <App />;
+  if (["/", "/orders", "/guide"].includes(pathname) || isProductPath(pathname) || isGuidePath(pathname)) return <App />;
   if (site.is_station === "true")
     return (
       <Suspense fallback={<p role="status">正在打开分站后台…</p>}>

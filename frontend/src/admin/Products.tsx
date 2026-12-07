@@ -279,7 +279,10 @@ export function ProductEditor({
             <option value="manual">手工发货</option>
           </select>
         </Field>
-        <Field label="商品说明">
+        <Field
+          label="商品说明"
+          hint="建议写清套餐规格、适用地区、开通方式与质保售后，有助于 Google 收录与提高转化。"
+        >
           <textarea
             rows={3}
             value={description}

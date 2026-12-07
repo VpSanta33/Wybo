@@ -115,8 +115,14 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 		t.Fatal("control character accepted in site_seo_title")
 	}
 	must(svc.UpdateSettings(map[string]string{"site_seo_title": ""}))
-	if strings.Count(home, "<title>") != 1 || !strings.Contains(get(mainHost, "/guide", 200).Body.String(), "保存订单号") {
+	if strings.Count(home, "<title>") != 1 {
 		t.Fatal("page-specific initial HTML missing")
+	}
+	guideHTML := get(mainHost, "/guide", 200).Body.String()
+	for _, fragment := range []string{"保存订单号", `"@type":"FAQPage"`, `"@type":"BreadcrumbList"`, "如何选购和下单？"} {
+		if !strings.Contains(guideHTML, fragment) {
+			t.Fatal("missing guide SEO fragment", fragment)
+		}
 	}
 	structured := func(host, path string) map[string]any {
 		t.Helper()
@@ -134,10 +140,34 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 		item := structured(tc.host, productURL)
 		offer := item["offers"].(map[string]any)
 		if item["name"] != listing.Name || item["description"] != listing.Description || item["image"] != "https://"+tc.host+listing.Cover ||
-			offer["url"] != "https://"+tc.host+productURL || offer["priceCurrency"] != "CNY" || offer["price"] != tc.price || offer["availability"] != "https://schema.org/InStock" {
+			item["sku"] != fmt.Sprintf("P%d", listing.ID) ||
+			offer["url"] != "https://"+tc.host+productURL || offer["priceCurrency"] != "CNY" || offer["price"] != tc.price || offer["availability"] != "https://schema.org/InStock" || offer["itemCondition"] != "https://schema.org/NewCondition" {
 			t.Fatal(item)
 		}
+		prodHTML := get(tc.host, productURL, 200).Body.String()
+		if !strings.Contains(prodHTML, `property="product:price:amount" content="`+tc.price+`"`) || !strings.Contains(prodHTML, `"@type":"BreadcrumbList"`) {
+			t.Fatalf("missing product meta or breadcrumb on %s", tc.host)
+		}
 	}
+	// Main product page links to sibling product in same category, while sub-station hides unauthorized sibling.
+	if !strings.Contains(get(mainHost, productURL, 200).Body.String(), `href="`+otherURL+`"`) {
+		t.Fatal("main product page missing sibling internal link")
+	}
+	if strings.Contains(get(subHost, productURL, 200).Body.String(), `href="`+otherURL+`"`) {
+		t.Fatal("unauthorized sibling leaked onto sub-station product page")
+	}
+	// Priced product without cover still emits fallback image in Product JSON-LD.
+	noCover := model.Product{Name: "无封面套餐", CategoryID: 1, PriceCents: 2500, DeliveryMode: model.DeliveryManual, RedeemGuide: "登录后输入兑换码"}
+	must(db.Create(&noCover).Error)
+	noCoverURL := fmt.Sprintf("/p/%d", noCover.ID)
+	noCoverLD := structured(mainHost, noCoverURL)
+	if noCoverLD["image"] != "https://"+mainHost+"/images/island-shop.webp" {
+		t.Fatalf("missing fallback image in Product JSON-LD: %+v", noCoverLD)
+	}
+	if !strings.Contains(get(mainHost, noCoverURL, 200).Body.String(), "登录后输入兑换码") {
+		t.Fatal("redeem guide missing from product SSR HTML")
+	}
+	must(db.Delete(&noCover).Error)
 	for _, tc := range []struct {
 		host       string
 		price      int64
@@ -224,4 +254,115 @@ INSERT INTO products (category_id,name,enabled,price_cents) SELECT 1,'商品 ' |
 		t.Fatal("sitemap page boundaries")
 	}
 	get(mainHost, "/sitemap.xml?page=3", 404)
+}
+
+func TestStorefrontTopicGuidesAndSitemap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "guides.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	must(err)
+	sql, err := db.DB()
+	must(err)
+	defer sql.Close()
+	must(model.AutoMigrate(db))
+	cfg := &config.Config{}
+	cfg.Server.PublicHost, cfg.Server.StationRoot, cfg.Server.Mode = "shop.example.test", "example.test", "release"
+	cfg.Server.FrontendIndex = filepath.Join(dir, "index.html")
+	cfg.Upload.Dir = dir
+	must(os.WriteFile(cfg.Server.FrontendIndex, []byte(`<html><head><!--storefront-head--><title>default</title><!--/storefront-head--></head><body><div id="root"></div></body></html>`), 0600))
+
+	svc := service.New(db, cfg, zap.NewNop())
+	must(svc.UpdateSettings(map[string]string{"site_name": "泡泡铺", "site_desc": "AI 会员商店", "site_url": "https://shop.example.test"}))
+	catGPT, err := svc.CreateCategory("ChatGPT", 1)
+	must(err)
+	catCodex, err := svc.CreateCategory("Codex额度", 2)
+	must(err)
+	gptPlus := model.Product{Name: "ChatGPT Plus 一个月(菲区)", CategoryID: catGPT.ID, PriceCents: 11500, DeliveryMode: model.DeliveryAuto, Stock: 5, Enabled: true}
+	codex250 := model.Product{Name: "Codex 250点数", CategoryID: catCodex.ID, PriceCents: 7500, DeliveryMode: model.DeliveryManual, Enabled: true}
+	must(db.Create(&gptPlus).Error)
+	must(db.Create(&codex250).Error)
+
+	// Sub-station only lists ChatGPT Plus (not Codex or Gemini).
+	station := model.Station{Slug: "sub", SiteName: "子站", SiteBrand: "Sub", Status: "active", Email: "sub@example.test"}
+	_, err = svc.CreateStation(&station, 0, 0)
+	must(err)
+	must(svc.SaveStationProduct(station.ID, model.StationProduct{ProductID: gptPlus.ID, WholesaleCents: 10000, RetailCents: 12900, Authorized: true, Listed: true}, true))
+
+	r := New(db, cfg, zap.NewNop())
+	get := func(host, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", "https://"+host+path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s%s: got %d, want %d (%s)", host, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+
+	// Main site activates chatgpt-plans and codex-credits, NOT gemini-plans (no Gemini products yet).
+	gptGuide := get("shop.example.test", "/guides/chatgpt-plans", 200).Body.String()
+	for _, frag := range []string{"¥115.00", `href="/p/` + fmt.Sprint(gptPlus.ID) + `"`, `"@type":"Article"`, `"@type":"FAQPage"`, `"@type":"BreadcrumbList"`, `href="/guides/codex-credits"`} {
+		if !strings.Contains(gptGuide, frag) {
+			t.Fatalf("chatgpt guide missing %q", frag)
+		}
+	}
+	codexGuide := get("shop.example.test", "/guides/codex-credits", 200).Body.String()
+	if !strings.Contains(codexGuide, "¥0.300 / 点") || !strings.Contains(codexGuide, "¥75.00") {
+		t.Fatalf("codex unit cost missing from guide SSR")
+	}
+	get("shop.example.test", "/guides/gemini-plans", 404)
+	get("shop.example.test", "/guides/does-not-exist", 404)
+
+	// Bidirectional internal links from /, /guide, and /p/:id.
+	for _, p := range []string{"/", "/guide", fmt.Sprintf("/p/%d", gptPlus.ID)} {
+		if !strings.Contains(get("shop.example.test", p, 200).Body.String(), `href="/guides/chatgpt-plans"`) {
+			t.Fatalf("%s missing link to /guides/chatgpt-plans", p)
+		}
+	}
+
+	// Main sitemap includes active guides only.
+	mainMap := get("shop.example.test", "/sitemap.xml", 200).Body.String()
+	if !strings.Contains(mainMap, "https://shop.example.test/guides/chatgpt-plans") ||
+		!strings.Contains(mainMap, "https://shop.example.test/guides/codex-credits") ||
+		strings.Contains(mainMap, "https://shop.example.test/guides/gemini-plans") {
+		t.Fatalf("unexpected main sitemap guides: %s", mainMap)
+	}
+
+	// Sub-station gets retail price (¥129.00) on chatgpt-plans and 404 on codex-credits.
+	if subGPT := get("sub.example.test", "/guides/chatgpt-plans", 200).Body.String(); !strings.Contains(subGPT, "¥129.00") || strings.Contains(subGPT, "¥115.00") {
+		t.Fatalf("sub-station guide used wrong price")
+	}
+	get("sub.example.test", "/guides/codex-credits", 404)
+
+	// Public JSON API reflects active guides and live product rows.
+	var listResp struct {
+		Code int `json:"code"`
+		Data []struct {
+			Slug string `json:"slug"`
+		} `json:"data"`
+	}
+	must(json.Unmarshal(get("shop.example.test", "/api/v1/guides", 200).Body.Bytes(), &listResp))
+	if listResp.Code != 0 || len(listResp.Data) != 2 {
+		t.Fatalf("unexpected /api/v1/guides response: %+v", listResp)
+	}
+	var detailResp struct {
+		Code int `json:"code"`
+		Data struct {
+			Slug     string `json:"slug"`
+			Products []struct {
+				UnitNote string `json:"unit_note"`
+			} `json:"products"`
+		} `json:"data"`
+	}
+	must(json.Unmarshal(get("shop.example.test", "/api/v1/guides/codex-credits", 200).Body.Bytes(), &detailResp))
+	if detailResp.Code != 0 || detailResp.Data.Slug != "codex-credits" || len(detailResp.Data.Products) != 1 || detailResp.Data.Products[0].UnitNote != "¥0.300 / 点" {
+		t.Fatalf("unexpected /api/v1/guides/codex-credits response: %+v", detailResp)
+	}
 }

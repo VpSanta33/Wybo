@@ -84,6 +84,8 @@ class NativeDeployTest(unittest.TestCase):
         self.assertIn("proxy_set_header X-Forwarded-For $remote_addr", nginx)
         self.assertIn("try_files $uri $uri/ /index.html", nginx)
         self.assertIn("sitemap[.]xml$", nginx)
+        self.assertIn("guides(?:/|$)", nginx)
+        self.assertIn("gzip on;", nginx)
         private_shell = nginx.split("location = /index.html {")[1].split("}")[0]
         self.assertIn('X-Robots-Tag "noindex, nofollow" always', private_shell)
         self.assertIn("/etc/letsencrypt/live/shop.example.com/fullchain.pem", nginx)

@@ -12,27 +12,41 @@
 <meta property="og:description" content="{{.Meta.Description}}">
 {{if .Meta.URL}}<meta property="og:url" content="{{.Meta.URL}}">{{end}}
 {{if .Meta.Image}}<meta property="og:image" content="{{.Meta.Image}}">{{end}}
+{{if .Meta.PriceAmount}}<meta property="product:price:amount" content="{{.Meta.PriceAmount}}">
+<meta property="product:price:currency" content="{{.Meta.PriceCurrency}}">{{end}}
 <meta name="twitter:card" content="{{if .Meta.Image}}summary_large_image{{else}}summary{{end}}">
 <meta name="twitter:title" content="{{.Meta.Title}}">
 <meta name="twitter:description" content="{{.Meta.Description}}">
 {{if .Meta.Image}}<meta name="twitter:image" content="{{.Meta.Image}}">{{end}}
 {{if .Meta.Structured}}<script id="store-structured-data" type="application/ld+json">{{.Meta.Structured}}</script>{{end}}
+{{if .Meta.Breadcrumb}}<script id="store-breadcrumb-data" type="application/ld+json">{{.Meta.Breadcrumb}}</script>{{end}}
 {{end}}
 
 {{define "content"}}
 <main class="container inner-page storefront-summary">
-  <nav aria-label="商店导航"><a href="/">{{.Name}}</a> · <a href="/guide">购买指南</a></nav>
+  <nav aria-label="商店导航"><a href="/">{{.Name}}</a>{{if .CategoryName}} / <span>{{.CategoryName}}</span>{{end}} · <a href="/guide">购买指南</a></nav>
   <h1>{{.Heading}}</h1>
   {{if .Body}}<p>{{.Body}}</p>{{end}}
   {{if .Price}}<p>{{.Price}} · {{.PaidOrders}} 笔付款 · {{.Availability}}</p>{{end}}
+  {{if .RedeemGuide}}<h2>兑换说明</h2><p>{{.RedeemGuide}}</p>{{end}}
   {{if .Cover}}<img src="{{.Cover}}" alt="{{.Heading}}" width="160" height="160">{{end}}
-  {{if .Links}}<h2>商品目录</h2><ul>{{range .Links}}<li><a href="/p/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
-  {{if eq .Path "/guide"}}<ol>
+  {{if .Groups}}<h2>商品目录</h2>{{range .Groups}}<section><h3>{{.Name}}</h3><ul>{{range .Links}}<li><a href="/p/{{.ID}}">{{.Name}}</a></li>{{end}}</ul></section>{{end}}{{else if .Links}}<h2>商品目录</h2><ul>{{range .Links}}<li><a href="/p/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
+  {{if .Article}}
+  <p>{{.Article.Lead}}</p>
+  <h2>{{.Article.TableTitle}}</h2>
+  <table><thead><tr><th>套餐</th><th>售价</th>{{if .Article.UnitHeader}}<th>{{.Article.UnitHeader}}</th>{{end}}<th>发货</th><th>状态</th><th>说明</th></tr></thead><tbody>{{range .Article.Products}}<tr><td><a href="/p/{{.ID}}">{{.Name}}</a></td><td>{{.Price}}</td>{{if $.Article.UnitHeader}}<td>{{.UnitNote}}</td>{{end}}<td>{{.Delivery}}</td><td>{{.Availability}}</td><td>{{.Highlight}}</td></tr>{{end}}</tbody></table>
+  {{range .Article.Sections}}<section><h2>{{.Heading}}</h2>{{range .Paragraphs}}<p>{{.}}</p>{{end}}{{if .Bullets}}<ul>{{range .Bullets}}<li>{{.}}</li>{{end}}</ul>{{end}}</section>{{end}}
+  {{if .Article.FAQs}}<h2>常见问题解答</h2><dl>{{range .Article.FAQs}}<dt>{{.Q}}</dt><dd>{{.A}}</dd>{{end}}</dl>{{end}}
+  {{if .Article.Others}}<h2>更多选购指南</h2><ul>{{range .Article.Others}}<li><a href="/guides/{{.Slug}}">{{.Title}}</a></li>{{end}}</ul>{{end}}
+  {{end}}
+  {{if .Related}}<h2>同分类其他套餐</h2><ul>{{range .Related}}<li><a href="/p/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
+  {{if .Guides}}<h2>选购与对比指南</h2><ul>{{range .Guides}}<li><a href="/guides/{{.Slug}}">{{.Title}}</a></li>{{end}}</ul>{{end}}
+  {{if eq .Path "/guide"}}<h2>购买流程</h2><ol>
     <li>选择商品和套餐，核对价格与发货方式。</li>
     <li>填写接收邮箱、数量并确认订单，保存订单号。</li>
     <li>按订单显示的金额和渠道完成支付。</li>
     <li>使用订单号与下单时的联系方式查询付款、发货及兑换说明。</li>
-  </ol>{{end}}
+  </ol>{{if .FAQs}}<h2>常见问题解答</h2><dl>{{range .FAQs}}<dt>{{.Q}}</dt><dd>{{.A}}</dd>{{end}}</dl>{{end}}{{end}}
   <noscript><p>在线下单和订单查询需要启用 JavaScript。</p></noscript>
 </main>
 {{end}}

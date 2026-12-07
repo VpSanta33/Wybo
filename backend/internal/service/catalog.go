@@ -28,15 +28,28 @@ func (s *Service) listedProducts() *gorm.DB {
 }
 
 type CatalogueLink struct {
-	ID        uint
-	Name      string
-	UpdatedAt time.Time
+	ID         uint
+	CategoryID uint
+	Name       string
+	UpdatedAt  time.Time
 }
 
 // CatalogueLinks uses the storefront's listing rules without loading prices, stock or private fields.
 func (s *Service) CatalogueLinks(offset, limit int) ([]CatalogueLink, error) {
 	var links []CatalogueLink
-	err := s.listedProducts().Select("id, name, updated_at").Order("id").Offset(offset).Limit(limit).Find(&links).Error
+	err := s.listedProducts().Select("id, category_id, name, updated_at").Order("id").Offset(offset).Limit(limit).Find(&links).Error
+	return links, err
+}
+
+// RelatedLinks lists sibling listings in the same category for internal linking.
+func (s *Service) RelatedLinks(categoryID, excludeID uint, limit int) ([]CatalogueLink, error) {
+	var links []CatalogueLink
+	err := s.listedProducts().
+		Select("id, category_id, name, updated_at").
+		Where("category_id = ? AND id <> ?", categoryID, excludeID).
+		Order("sort asc, id asc").
+		Limit(limit).
+		Find(&links).Error
 	return links, err
 }
 
