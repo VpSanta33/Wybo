@@ -38,7 +38,13 @@ import { agentCode, api, track, createOrder, type Catalog, type ShopOrder, type 
 import { money, type Category, type Product } from "./data";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
-import { IslandPostmark } from "./Illustrations";
+import { ChristmasPostcardArt, IslandPostmark } from "./Illustrations";
+import {
+  CardFrostOverlay,
+  ChristmasGarland,
+  HollyBadgeIcon,
+  SnowToggleButton,
+} from "./ChristmasFX";
 import ProductVisual, { BrandImage, ProductThumbnail } from "./ProductVisual";
 import ProductInformation from "./ProductInformation";
 import { pricePending, productBrand } from "./productBrands";
@@ -248,12 +254,16 @@ function CategoryNavigation({
 export default function Storefront({
   catalog,
   detail,
+  snowEnabled,
+  onToggleSnow,
   onTerms,
   onHelp,
   onCopy,
 }: {
   catalog: Catalog | null;
   detail: boolean;
+  snowEnabled: boolean;
+  onToggleSnow: () => void;
   onTerms: () => void;
   onHelp: () => void;
   onCopy: (value: string) => void;
@@ -282,7 +292,7 @@ export default function Storefront({
   const [related, setRelated] = useState<{ id: number; name: string; price_cents: number }[]>([]);
   const resultRef = useRef<HTMLHeadingElement>(null);
   const demo = catalog?.demo ?? true;
-  const topicGuides = usePublicGuides(!demo);
+  const topicGuides = usePublicGuides(detail && !demo);
   const hasCatalogItems = !catalog || catalog.products.length > 0;
   const catalogError = catalog && !catalog.demo && !catalog.site ? catalog.notice : "";
   useEffect(() => {
@@ -465,6 +475,7 @@ export default function Storefront({
         <div className="store-topbar container">
           <SiteBrand />
           <div className="store-header-actions">
+            <SnowToggleButton enabled={snowEnabled} onToggle={onToggleSnow} />
             <ContactButton onClick={onHelp} />
             <Link to="/orders" className="my-orders">
               <ShoppingBag size={17} aria-hidden="true" />
@@ -472,6 +483,7 @@ export default function Storefront({
             </Link>
           </div>
         </div>
+        <ChristmasGarland />
       </header>
 
       {detail ? (
@@ -481,7 +493,12 @@ export default function Storefront({
       ) : (
         <>
           <section className="market-postcard container" aria-labelledby="market-name">
+            <CardFrostOverlay variant="hero" />
             <div className="postcard-copy">
+              <span className="xmas-hero-pill">
+                <HollyBadgeIcon />
+                圣诞冬日季 · Merry Christmas
+              </span>
               <h1 id="market-name">{site.site_name}</h1>
               {site.site_desc && <p>{site.site_desc}</p>}
               <div className="postcard-links">
@@ -496,7 +513,7 @@ export default function Storefront({
               </div>
             </div>
             <IslandPostmark />
-            <img className="postcard-art" src="/images/island-shop.webp" width="1134" height="756" fetchPriority="high" alt="" />
+            <ChristmasPostcardArt />
           </section>
 
           <SupportContacts placement="storefront" />
@@ -526,6 +543,7 @@ export default function Storefront({
       >
         {product && (
           <article className="product-showcase">
+            <CardFrostOverlay variant="showcase" />
             <div className="showcase-banner">
               <div className="showcase-identity">
                 <span className="showcase-delivery-pill">
@@ -614,6 +632,7 @@ export default function Storefront({
         )}
 
         <div className="purchase-card" aria-busy={!catalog}>
+          <CardFrostOverlay variant="checkout" />
           {!catalog ? (
             <div className="store-loading" role="status">
               <LoaderCircle className="spin" size={26} />
@@ -874,20 +893,6 @@ export default function Storefront({
         </div>
       </section>
 
-      {!detail && !!catalog?.products.length && (
-        <details className="container catalog-links">
-          <summary>全部商品（{catalog.products.length}）</summary>
-          <ul>{catalog.products.map((p) => <li key={p.id}><Link to={`/p/${p.id}`}>{p.name}</Link></li>)}</ul>
-          {topicGuides.length > 0 && (
-            <div className="catalog-guide-links">
-              <span>选购指南：</span>
-              {topicGuides.map((g) => (
-                <Link key={g.slug} to={`/guides/${g.slug}`}>{g.short_title}</Link>
-              ))}
-            </div>
-          )}
-        </details>
-      )}
       {detail && product && (() => {
         const matchedSlug = matchGuideSlugForProduct(product.name);
         const matchedGuide = matchedSlug

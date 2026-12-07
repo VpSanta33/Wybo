@@ -1,0 +1,1166 @@
+/* 泡泡铺 · 北境圣诞冰霜主题（仅作用于前台 .app-shell.theme-christmas，不影响后台） */
+
+html:has(.theme-christmas),
+body:has(.theme-christmas) {
+  background-color: #cfe4f5;
+  color: #173444;
+}
+
+.app-shell.theme-christmas {
+  position: relative;
+  overflow-x: clip;
+  --color-primary: #165f4d;
+  --color-primary-hover: #0f483a;
+  --color-primary-soft: #dcf2eb;
+  --color-ink: #173444;
+  --color-muted: #456274;
+  --color-border: #9ec4dc;
+  --color-surface: rgba(249, 253, 255, 0.91);
+  --color-danger: #b52d36;
+  --blue: #165f4d;
+  --market-paper: #d9ecf9;
+  --market-line: #173444;
+  --market-mint: #cdece3;
+  --market-coral: #c8373e;
+  --market-butter: #fde5a2;
+  --xmas-red: #c8373e;
+  --xmas-red-hover: #da474e;
+  --xmas-pine: #165f4d;
+  --xmas-pine-soft: #d9f0e8;
+  --xmas-gold: #ffd97d;
+  --frost-glass: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(238, 248, 255, 0.89) 54%,
+    rgba(222, 240, 253, 0.9) 100%
+  );
+  --frost-shadow:
+    3px 4px 0 #173444,
+    0 12px 28px rgba(27, 88, 132, 0.14),
+    inset 0 0 0 2px rgba(178, 223, 249, 0.56),
+    inset 0 2px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -14px 24px rgba(132, 198, 238, 0.2);
+  --frost-shadow-sm:
+    2.5px 3px 0 #173444,
+    0 8px 20px rgba(27, 88, 132, 0.12),
+    inset 0 0 0 1.5px rgba(178, 223, 249, 0.52),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+  color: var(--color-ink);
+  background-color: #d6e9f7;
+  background-image:
+    radial-gradient(rgba(104, 158, 196, 0.22) 0.95px, transparent 1.05px),
+    radial-gradient(ellipse 68% 36% at 15% 0%, rgba(255, 255, 255, 0.55), transparent 70%),
+    radial-gradient(ellipse 58% 32% at 88% 8%, rgba(164, 217, 248, 0.42), transparent 72%),
+    linear-gradient(180deg, #bfdcf2 0%, #d4e8f7 26%, #e4f1fb 66%, #d5e8f7 100%);
+  background-size: 16px 16px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+.theme-christmas ::selection {
+  background: #ffd4d6;
+  color: #6f151b;
+}
+
+.theme-christmas button:focus-visible,
+.theme-christmas a:focus-visible,
+.theme-christmas summary:focus-visible,
+.theme-christmas select:focus-visible {
+  outline: 3px solid #c8373e;
+  outline-offset: 3px;
+}
+
+/* 全屏飘雪画布 */
+.xmas-snow-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+.xmas-snow-canvas.is-paused {
+  opacity: 0;
+}
+
+/* 顶部霜玻璃导航栏 + 圣诞彩灯串 */
+.theme-christmas .store-header-shell {
+  position: relative;
+  z-index: 12;
+  border-bottom: 1.5px solid #8ebcd8;
+  background: linear-gradient(
+    180deg,
+    rgba(248, 252, 255, 0.92) 0%,
+    rgba(232, 245, 254, 0.86) 100%
+  );
+  backdrop-filter: blur(14px) saturate(135%);
+  box-shadow:
+    0 4px 16px rgba(24, 78, 118, 0.08),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.theme-christmas .store-inner-header-shell {
+  margin-bottom: 4px;
+}
+
+.theme-christmas .store-header {
+  height: 78px;
+}
+
+.xmas-garland {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 22px;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  margin-top: -2px;
+  filter: drop-shadow(0 2px 3px rgba(17, 50, 72, 0.16));
+}
+
+.xmas-garland-seg {
+  flex: none;
+  display: block;
+}
+
+.xmas-bulb {
+  animation: xmas-twinkle 2.8s ease-in-out infinite;
+}
+
+@keyframes xmas-twinkle {
+  0%,
+  100% {
+    opacity: 0.78;
+    filter: brightness(0.95);
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.22) drop-shadow(0 0 3px rgba(255, 232, 150, 0.85));
+  }
+}
+
+/* 品牌 Logo 圣诞帽 */
+.theme-christmas .store-brand {
+  overflow: visible;
+}
+
+.store-brand > span.store-brand-logo-wrap:first-of-type {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  font-size: 0;
+  line-height: 0;
+}
+
+.xmas-santa-hat {
+  display: none;
+  position: absolute;
+  top: -11px;
+  right: -7px;
+  width: 28px;
+  height: 23px;
+  transform: rotate(15deg);
+  pointer-events: none;
+  z-index: 2;
+  filter: drop-shadow(0 1.5px 1.5px rgba(17, 46, 64, 0.25));
+}
+
+.theme-christmas .xmas-santa-hat {
+  display: block;
+}
+
+.theme-christmas .store-brand .site-logo {
+  border-radius: 12px;
+}
+
+.theme-christmas .store-wordmark strong {
+  color: #143242;
+}
+
+.theme-christmas .store-wordmark small {
+  color: #466c82;
+}
+
+/* 飘雪开关按钮 */
+.xmas-snow-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 7px 12px;
+  border: 1.5px solid #6c9fbe;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(220, 240, 253, 0.9));
+  color: #1d4e6b;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+  box-shadow:
+    1.5px 2.5px 0 #4d7e9e,
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.xmas-snow-toggle:hover {
+  background: linear-gradient(180deg, #ffffff, #d5ecfb);
+  border-color: var(--market-line);
+  color: var(--color-ink);
+}
+
+.xmas-snow-toggle.is-active {
+  border-color: var(--market-line);
+  background: linear-gradient(180deg, #eff8ff, #cbe6fa);
+  color: #14415c;
+  box-shadow:
+    2px 3px 0 var(--market-line),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.xmas-snow-toggle.is-active svg {
+  color: #1c78ad;
+  animation: xmas-flake-spin 11s linear infinite;
+}
+
+@keyframes xmas-flake-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.theme-christmas .store-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-christmas .header-support {
+  background: linear-gradient(180deg, #fff1c2, #fde08d);
+  border-color: var(--market-line);
+  color: #2c2818;
+  box-shadow:
+    2px 3px 0 var(--market-line),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.8);
+}
+
+.theme-christmas .header-support:hover {
+  background: linear-gradient(180deg, #fff5d3, #ffe7a3);
+}
+
+.theme-christmas .my-orders {
+  background: linear-gradient(180deg, #e5f6f0, #c2e8db);
+  color: #123e35;
+  box-shadow:
+    2px 3px 0 var(--market-line),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.88);
+}
+
+.theme-christmas .my-orders:hover {
+  background: linear-gradient(180deg, #eefaf6, #d1efe4);
+  color: #0e322a;
+}
+
+.theme-christmas .inner-nav {
+  justify-self: center;
+  width: fit-content;
+  background: rgba(220, 238, 251, 0.86);
+  border: 1.5px solid #7fb0ce;
+  box-shadow:
+    inset 0 1px 2px rgba(23, 52, 68, 0.08),
+    0 2px 6px rgba(27, 88, 132, 0.06);
+}
+
+.theme-christmas .inner-nav a {
+  color: #315468;
+  font-weight: 650;
+}
+
+.theme-christmas .inner-nav a:hover {
+  color: #143242;
+}
+
+.theme-christmas .inner-nav a.active {
+  background: linear-gradient(180deg, #1d755e, #155846);
+  color: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(18, 72, 58, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* 通用卡片冻结装饰层（雪檐 + 透明冰柱 + 四角霜纹 + 冰面反光） */
+.xmas-frost-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.xmas-icicles {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 100%;
+  height: 36px;
+  display: block;
+  filter: drop-shadow(0 2px 3px rgba(32, 92, 134, 0.16));
+}
+
+.xmas-frost-layer.is-hero .xmas-icicles {
+  height: 40px;
+  filter: drop-shadow(0 3px 5px rgba(8, 28, 42, 0.35));
+}
+
+.xmas-frost-layer.is-checkout .xmas-icicles {
+  top: 8px;
+  height: 31px;
+}
+
+.xmas-frost-corner {
+  position: absolute;
+  bottom: -2px;
+  width: 84px;
+  height: 84px;
+  color: rgba(74, 152, 204, 0.5);
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.92));
+}
+
+.xmas-frost-corner.is-bl {
+  left: -2px;
+}
+
+.xmas-frost-corner.is-br {
+  right: -2px;
+}
+
+.xmas-frost-layer.is-hero .xmas-frost-corner {
+  color: rgba(196, 234, 255, 0.3);
+  filter: drop-shadow(0 0 4px rgba(145, 215, 255, 0.3));
+}
+
+.xmas-frost-sheen {
+  position: absolute;
+  inset: -40% -25%;
+  background: linear-gradient(
+    118deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.42) 48%,
+    rgba(214, 240, 255, 0.2) 52%,
+    transparent 62%
+  );
+  transform: translateX(-65%);
+  transition: transform 0.75s cubic-bezier(0.22, 0.61, 0.36, 1);
+  opacity: 0.75;
+}
+
+.xmas-frost-layer.is-hero .xmas-frost-sheen {
+  background: linear-gradient(
+    118deg,
+    transparent 40%,
+    rgba(218, 244, 255, 0.18) 49%,
+    transparent 58%
+  );
+}
+
+.market-postcard:hover .xmas-frost-sheen,
+.product-showcase:hover .xmas-frost-sheen,
+.purchase-card:hover .xmas-frost-sheen {
+  transform: translateX(68%);
+}
+
+/* 首页冬日圣诞明信片横幅 */
+.theme-christmas .market-postcard {
+  margin-block: 30px 24px;
+  min-height: clamp(256px, 24vw, 314px);
+  border: 2px solid #102a38;
+  border-radius: 26px 22px 28px 22px;
+  background:
+    radial-gradient(ellipse 46% 85% at 14% 25%, rgba(92, 189, 224, 0.2), transparent 72%),
+    radial-gradient(ellipse 35% 60% at 8% 92%, rgba(214, 62, 70, 0.14), transparent 70%),
+    linear-gradient(112deg, #102e3e 0%, #164053 46%, #1c4e64 100%);
+  box-shadow:
+    4px 5px 0 #102a38,
+    0 16px 36px rgba(16, 48, 70, 0.24),
+    inset 0 0 0 2px rgba(173, 222, 249, 0.28);
+}
+
+.theme-christmas .market-postcard::before {
+  background:
+    radial-gradient(rgba(220, 244, 255, 0.45) 1.1px, transparent 1.4px) left top / 18px 18px;
+  mask-image: radial-gradient(ellipse 52% 100% at 4% 12%, #0006, transparent 82%);
+}
+
+.xmas-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  padding: 5px 12px 5px 10px;
+  border: 1px solid rgba(196, 232, 252, 0.42);
+  border-radius: 999px;
+  background: rgba(15, 44, 58, 0.56);
+  backdrop-filter: blur(8px);
+  color: #f6fbff;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.xmas-holly-icon {
+  flex: none;
+}
+
+.theme-christmas .postcard-copy {
+  position: relative;
+  z-index: 2;
+  width: 50%;
+  padding: 36px 0 30px clamp(26px, 4vw, 56px);
+}
+
+.theme-christmas .postcard-copy h1 {
+  color: #ffffff;
+  text-shadow:
+    0 2px 14px rgba(128, 212, 255, 0.28),
+    2px 2px #1c5b75,
+    4px 4px #b8323a;
+}
+
+.theme-christmas .postcard-copy p {
+  color: #dff0fb;
+  text-shadow: 0 1px 2px rgba(10, 28, 39, 0.35);
+}
+
+.theme-christmas .postcard-postmark {
+  right: 45%;
+  top: 22%;
+  color: #b7e2fa;
+  opacity: 0.26;
+}
+
+.theme-christmas .postcard-art-svg {
+  right: -2px;
+  bottom: -1px;
+  height: 100%;
+  width: auto;
+  max-width: 63%;
+  z-index: 0;
+  mask-image: linear-gradient(to right, transparent 0%, black 19%);
+}
+
+.theme-christmas .postcard-links a {
+  color: #edf8ff;
+}
+
+.theme-christmas .postcard-links a:not(.postcard-browse) {
+  padding: 6px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(188, 228, 252, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(6px);
+}
+
+.theme-christmas .postcard-links a:not(.postcard-browse):hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.58);
+}
+
+/* 圣诞主按钮（蔓越莓红 + 冰面高光 + 白色文字） */
+.theme-christmas .postcard-links .postcard-browse,
+.theme-christmas .button-primary,
+.theme-christmas .review-button {
+  background: linear-gradient(180deg, #d8434a 0%, #bd2f36 100%);
+  color: #ffffff;
+  border-color: #132d3b;
+  box-shadow:
+    2px 3px 0 #132d3b,
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.38);
+}
+
+.theme-christmas .postcard-links .postcard-browse:hover,
+.theme-christmas .button-primary:hover:not(:disabled),
+.theme-christmas .review-button:hover:not(:disabled) {
+  background: linear-gradient(180deg, #e45057 0%, #ca373e 100%);
+  color: #ffffff;
+  box-shadow:
+    1px 2px 0 #132d3b,
+    0 6px 16px rgba(200, 55, 62, 0.28),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
+}
+
+.theme-christmas .button-secondary {
+  background: linear-gradient(180deg, #fff4cf, #fce091);
+  color: #173444;
+  box-shadow:
+    2px 3px 0 var(--market-line),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.85);
+}
+
+.theme-christmas .button-secondary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fff8de, #ffe9a8);
+  color: #173444;
+}
+
+/* 客服联系条（冰霜玻璃条） */
+.theme-christmas .support-strip {
+  position: relative;
+  border: 1.5px solid #6ea7c8;
+  background: linear-gradient(
+    135deg,
+    rgba(248, 253, 255, 0.9) 0%,
+    rgba(227, 245, 249, 0.88) 100%
+  );
+  backdrop-filter: blur(10px);
+  box-shadow:
+    2px 3px 0 #3f6f8c,
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+.theme-christmas .support-method {
+  border-color: #9dc5de;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+/* 公告与暂停提示 */
+.theme-christmas .store-paused-banner,
+.theme-christmas .store-notice {
+  border: 1.5px solid #d5ab59;
+  background: linear-gradient(180deg, #fff6d9, #ffecc0);
+  color: #5c3b15;
+}
+
+/* 分类导航栏（霜感胶囊 + 松柏绿激活态） */
+.theme-christmas .category-dock h2 {
+  color: #143242;
+}
+
+.theme-christmas .category-dock h2 svg {
+  color: var(--xmas-red);
+}
+
+.theme-christmas .category-dock .product-tabs-list > button {
+  border: 1.5px solid #75a8c6;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(229, 244, 253, 0.9) 100%);
+  color: #173444;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+}
+
+.theme-christmas .category-dock .product-tabs-list > button svg {
+  color: #1c6b58;
+}
+
+.theme-christmas .category-dock .product-tabs-list > button:hover:not(:disabled):not(.is-active) {
+  border-color: var(--market-line);
+  background: linear-gradient(180deg, #ffffff, #d7edfb);
+  transform: translateY(-1px);
+}
+
+.theme-christmas .category-dock .product-tabs-list > button.is-active,
+.theme-christmas .category-dock .product-tabs-list > button.is-active:hover:not(:disabled) {
+  background: linear-gradient(180deg, #1d755e 0%, #145544 100%);
+  border-color: #102a38;
+  color: #ffffff;
+  box-shadow:
+    2px 2.5px 0 #102a38,
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.34);
+}
+
+.theme-christmas .category-dock .product-tabs-list > button.is-active svg {
+  color: #ffe28a;
+}
+
+.theme-christmas .category-dock .product-tabs-list > button.is-active .brand-image {
+  background: rgba(255, 255, 255, 0.96);
+  padding: 2px;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(10, 32, 26, 0.22);
+}
+
+.theme-christmas .category-navigation.is-overflowing .product-tabs {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black 10px,
+    black calc(100% - 14px),
+    transparent 100%
+  );
+}
+
+.theme-christmas .category-scroll-button {
+  background: rgba(235, 247, 255, 0.92);
+  border: 1px solid #8bbad6;
+  color: var(--color-ink);
+}
+
+/* 核心主卡片：商品展示卡 & 订单结算卡（真实冻结冰霜质感） */
+.theme-christmas .product-showcase,
+.theme-christmas .purchase-card {
+  position: relative;
+  border: 2px solid var(--market-line);
+  background: var(--frost-glass);
+  backdrop-filter: blur(12px) saturate(135%);
+  box-shadow: var(--frost-shadow);
+}
+
+.theme-christmas .product-showcase::after,
+.theme-christmas .purchase-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 2;
+  background:
+    radial-gradient(circle at 0% 100%, rgba(162, 217, 248, 0.32), transparent 32%),
+    radial-gradient(circle at 100% 100%, rgba(162, 217, 248, 0.3), transparent 32%),
+    radial-gradient(circle at 100% 0%, rgba(255, 255, 255, 0.55), transparent 28%);
+}
+
+/* 商品展示横幅（极光冰霜松柏渐变） */
+.theme-christmas .showcase-banner {
+  padding-top: 30px;
+  border-bottom: 2px dashed #6da4c4;
+  background:
+    radial-gradient(ellipse 60% 90% at 96% 12%, rgba(255, 255, 255, 0.58), transparent 64%),
+    linear-gradient(126deg, #b8e0f6 0%, #d8effc 48%, #c5ebe2 100%);
+}
+
+.theme-christmas .showcase-banner::before {
+  background:
+    radial-gradient(rgba(45, 118, 160, 0.22) 1.15px, transparent 1.55px) right / 8px 8px;
+}
+
+.theme-christmas .showcase-delivery-pill {
+  border: 1.2px solid #4c869f;
+  background: rgba(255, 255, 255, 0.86);
+  color: #135243;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+
+.theme-christmas .showcase-delivery-pill svg {
+  color: var(--xmas-red);
+}
+
+.theme-christmas .showcase-price strong {
+  color: #b42830;
+}
+
+.theme-christmas .showcase-facts {
+  color: #2f5b72;
+}
+
+/* 商品图标外框（冰块方盒效果） */
+.theme-christmas .brand-visual-logo,
+.theme-christmas .custom-product-cover {
+  position: relative;
+  border: 2px solid var(--market-line);
+  background: linear-gradient(148deg, #ffffff 0%, #e7f4fd 62%, #d0e9fa 100%);
+  box-shadow:
+    3px 3px 0 #427898,
+    inset 0 0 0 2.5px rgba(255, 255, 255, 0.92),
+    inset 0 -8px 14px rgba(131, 195, 236, 0.3);
+}
+
+.theme-christmas .brand-visual-logo::after,
+.theme-christmas .custom-product-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    transparent 44%,
+    rgba(167, 222, 252, 0.22) 100%
+  );
+}
+
+.theme-christmas .brand-visual-tier {
+  background: linear-gradient(180deg, #ffe8a3, #fbd167);
+  border-color: var(--market-line);
+  color: #1b3442;
+}
+
+/* 套餐选择小卡片（冰霜晶格 + 选中暖金 + 售罄冰封态） */
+.theme-christmas .plan-options .plan-option {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px solid #82b5d4;
+  background-color: #eef7fd;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='0 0 34 34' fill='none'%3E%3Cpath d='M34 0L18 16M27 0v8m0-1h7M22 12l-5 1m5-1l1-5M34 11l-7 7' stroke='%2388c3e6' stroke-opacity='0.52' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E"),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(235, 246, 255, 0.94) 60%, rgba(215, 237, 252, 0.92) 100%);
+  background-repeat: no-repeat, no-repeat;
+  background-position: right top, center;
+  box-shadow:
+    inset 0 2.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -6px 12px rgba(130, 193, 233, 0.2),
+    0 2px 5px rgba(27, 88, 132, 0.06);
+  transition:
+    transform 0.18s var(--ease),
+    border-color 0.18s,
+    box-shadow 0.2s,
+    background 0.2s;
+}
+
+.theme-christmas .plan-options .plan-option::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(218, 241, 255, 0.82) 35%,
+    rgba(255, 255, 255, 0.96) 70%,
+    rgba(204, 234, 252, 0.85) 100%
+  );
+  border-bottom: 1px solid rgba(154, 206, 236, 0.35);
+}
+
+.theme-christmas .plan-options .plan-option:hover:not(.is-unavailable) {
+  border-color: #2f77a0;
+  transform: translateY(-1.5px);
+  box-shadow:
+    0 6px 14px rgba(32, 102, 148, 0.14),
+    inset 0 2.5px 0 #ffffff,
+    inset 0 -6px 12px rgba(124, 194, 238, 0.3);
+}
+
+.theme-christmas .plan-options .plan-option.is-selected {
+  border-color: var(--market-line);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34' viewBox='0 0 34 34' fill='none'%3E%3Cpath d='M34 0L18 16M27 0v8m0-1h7M22 12l-5 1m5-1l1-5M34 11l-7 7' stroke='%23ffffff' stroke-opacity='0.78' stroke-width='1.15' stroke-linecap='round'/%3E%3C/svg%3E"),
+    linear-gradient(150deg, #fff9e3 0%, #ffeaac 62%, #ffdf89 100%);
+  box-shadow:
+    2px 2.5px 0 var(--market-line),
+    0 6px 14px rgba(200, 55, 62, 0.12),
+    inset 0 2px 0 rgba(255, 255, 255, 0.94);
+}
+
+.theme-christmas .plan-options .plan-option.is-selected::before {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.92), rgba(255, 240, 190, 0.65), rgba(255, 255, 255, 0.92));
+  border-bottom-color: rgba(212, 166, 70, 0.3);
+}
+
+.theme-christmas .plan-option.is-selected .plan-radio {
+  background: var(--xmas-red);
+  border-color: var(--xmas-red);
+}
+
+.theme-christmas .plan-option .product-thumbnail {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #a4cae0;
+}
+
+/* 售罄套餐：深度冰封质感 */
+.theme-christmas .plan-options .plan-option.is-unavailable {
+  border-color: #84b3d0;
+  color: #466c84;
+  background-image:
+    repeating-linear-gradient(
+      -42deg,
+      rgba(255, 255, 255, 0.42) 0 6px,
+      rgba(165, 214, 244, 0.16) 6px 15px
+    ),
+    linear-gradient(155deg, #d7ebf9 0%, #c1e0f4 100%);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.72),
+    inset 0 -8px 16px rgba(98, 160, 202, 0.28);
+}
+
+.theme-christmas .plan-option.is-unavailable .plan-price > span {
+  color: #36627e;
+  font-weight: 700;
+}
+
+/* 商品说明区块 */
+.theme-christmas .showcase-details {
+  border-top-color: #9ec3da;
+}
+
+.theme-christmas .showcase-tags span {
+  background: #e1f1fb;
+  border: 1px solid #b5d6eb;
+  color: #265470;
+}
+
+.theme-christmas .description-open {
+  border-color: #7eb2cf;
+  background: #e5f3fb;
+  color: #145443;
+}
+
+.theme-christmas .description-open:hover {
+  background: #d2eaf9;
+  border-color: var(--color-primary);
+}
+
+/* 订单结算卡：圣诞拐杖糖顶条 + 冰柱 */
+.theme-christmas .purchase-card {
+  padding-top: 34px;
+}
+
+.theme-christmas .purchase-card::before {
+  height: 10px;
+  z-index: 5;
+  border-bottom: 1.5px solid #173444;
+  background: repeating-linear-gradient(
+    112deg,
+    #c8373e 0 13px,
+    #ffffff 13px 25px,
+    #165f4d 25px 38px,
+    #ffffff 38px 50px
+  );
+}
+
+.theme-christmas .checkout-bag,
+.theme-christmas .step-icon {
+  background: linear-gradient(180deg, #ffecb2, #fbd36a);
+  border-color: var(--market-line);
+  color: #173444;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.theme-christmas .store-form {
+  border-top-color: #9ec4dc;
+}
+
+.theme-christmas .email-input,
+.theme-christmas .store-stepper,
+.theme-christmas .form-field > input,
+.theme-christmas .payment-choice,
+.theme-christmas .coupon-disclosure input {
+  border-color: #8cbcd8;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 2px rgba(27, 88, 132, 0.06);
+}
+
+.theme-christmas .email-input:focus-within,
+.theme-christmas .store-stepper:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(22, 95, 77, 0.14);
+}
+
+.theme-christmas .payment-choice:hover {
+  border-color: #3f84ab;
+  background: #eaf5fc;
+}
+
+.theme-christmas .payment-choice.is-selected {
+  border-color: var(--color-primary);
+  background: linear-gradient(180deg, #e7f6f1, #d4eee5);
+}
+
+.theme-christmas .cashier-fee-note {
+  background: #e1f1fb;
+  color: #16445f;
+  border: 1px solid #b1d4ea;
+}
+
+.theme-christmas .checkout-actions {
+  border-top-color: #8eb9d3;
+}
+
+.theme-christmas .purchase-total > strong {
+  color: #143242;
+}
+
+.theme-christmas .purchase-secure {
+  color: #466578;
+}
+
+/* 底部全部商品目录、相关套餐、内页卡片（统一霜感冰棱） */
+.theme-christmas .catalog-links {
+  border: 1.5px dashed #6da4c4;
+  background: rgba(246, 251, 255, 0.86);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.92);
+}
+
+.theme-christmas .catalog-guide-links {
+  border-top-color: #a8cbe0;
+}
+
+.theme-christmas .related-guide-banner {
+  background: linear-gradient(135deg, #dff2ec, #dff0fb);
+  border: 1px solid #96c5dc;
+}
+
+.theme-christmas .query-card,
+.theme-christmas .query-result-card,
+.theme-christmas .order-history,
+.theme-christmas .guide-steps > article,
+.theme-christmas .guide-topic-card,
+.theme-christmas .guide-bottom,
+.theme-christmas .guide-compare-wrap,
+.theme-christmas .modal {
+  position: relative;
+  border: 1.8px solid var(--market-line);
+  background: var(--frost-glass);
+  backdrop-filter: blur(11px) saturate(130%);
+  box-shadow: var(--frost-shadow-sm);
+}
+
+/* 内页卡片顶部小冰柱压边（纯 CSS SVG 数据 URI，无需额外 DOM） */
+.theme-christmas .guide-steps > article::before,
+.theme-christmas .guide-topic-card::before,
+.theme-christmas .query-card::before,
+.theme-christmas .query-result-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 16px;
+  pointer-events: none;
+  border-radius: 15px 15px 0 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='16' viewBox='0 0 220 16' fill='none'%3E%3Cpath d='M0 0H220V4C208 6 196 2 184 4.5C172 7 160 2.5 148 4.5C136 6.5 124 2.5 112 4.5C100 6.5 88 2.5 76 4.5C64 6.5 52 2.5 40 4.5C28 6.5 14 2 0 5Z' fill='%23ffffff' fill-opacity='0.95'/%3E%3Cpath d='M18 4l3 10 3-10zm46 0l2.5 8 2.5-8zm54 0l3.2 11 3.2-11zm48 0l2.5 7.5 2.5-7.5zm36 0l2.8 9.5 2.8-9.5z' fill='%23bfe5fb' fill-opacity='0.82' stroke='%2379b6db' stroke-opacity='0.62' stroke-width='0.7'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position: top left;
+}
+
+.theme-christmas .guide-topic-card {
+  padding-top: 22px;
+  overflow: hidden;
+}
+
+.theme-christmas .guide-topic-card:hover {
+  transform: translateY(-2.5px);
+  background: linear-gradient(160deg, #ffffff 0%, #e1f3fc 100%);
+  box-shadow:
+    3px 4px 0 var(--market-line),
+    0 12px 24px rgba(27, 88, 132, 0.16),
+    inset 0 0 0 1.5px rgba(154, 212, 245, 0.72);
+}
+
+.theme-christmas .guide-steps > article {
+  padding-top: 26px;
+}
+
+.theme-christmas .guide-steps > article:nth-child(2n) .step-icon {
+  background: linear-gradient(180deg, #dcf4ec, #b6e4d5);
+}
+
+.theme-christmas .step-arrow {
+  background: #d8ebf8;
+  color: #2f6c8c;
+  border-radius: 50%;
+}
+
+.theme-christmas .guide-preview-note,
+.theme-christmas .guide-bottom {
+  border: 1.5px solid #d2b265;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 250, 232, 0.95) 0%,
+    rgba(253, 239, 198, 0.92) 100%
+  );
+}
+
+.theme-christmas .guide-preview-note strong,
+.theme-christmas .guide-bottom h2 {
+  color: #173444;
+}
+
+.theme-christmas .guide-preview-note p,
+.theme-christmas .guide-bottom p {
+  color: #3f5563;
+}
+
+.theme-christmas .guide-preview-note svg {
+  color: #b47c18;
+}
+
+.theme-christmas .guide-article-badge {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1.2px solid #82b5d4;
+  color: #165f4d;
+}
+
+.theme-christmas .guide-article-lead {
+  border-left-color: var(--xmas-red);
+  background: rgba(255, 255, 255, 0.9);
+  border-top-color: #9ec4dc;
+  border-right-color: #9ec4dc;
+  border-bottom-color: #9ec4dc;
+}
+
+.theme-christmas .guide-compare-table thead th {
+  background: linear-gradient(180deg, #d7edf9, #c4e3f6);
+  color: #143242;
+}
+
+.theme-christmas .guide-bullet-list {
+  background: rgba(249, 253, 255, 0.9);
+  border-color: #9bc3dc;
+}
+
+.theme-christmas .faq-list details {
+  border-bottom-color: #a6c9de;
+}
+
+.theme-christmas .faq-list summary {
+  color: #143242;
+  font-weight: 600;
+}
+
+.theme-christmas .faq-number {
+  color: var(--xmas-red);
+  font-weight: 800;
+}
+
+.theme-christmas .query-result-card.is-empty {
+  background: linear-gradient(160deg, rgba(242, 250, 255, 0.94), rgba(220, 240, 252, 0.9));
+}
+
+.theme-christmas .benefit-icon {
+  background: #d7eefb;
+  color: #165f4d;
+  border: 1px solid #96c4df;
+}
+
+.theme-christmas .description-reader header {
+  background: linear-gradient(135deg, #d1eaf9, #d4efe7);
+  border-bottom-color: #82b4d1;
+}
+
+.theme-christmas .toast {
+  background: #143c4e;
+  border: 1px solid rgba(182, 226, 250, 0.45);
+}
+
+/* 页脚（霜线分隔 + 节日小雪标） */
+.theme-christmas .store-footer {
+  border-top: 1.5px dashed #7baec9;
+  color: #36596e;
+}
+
+.theme-christmas .footer-tagline {
+  border-left-color: #8db9d3;
+  color: #46697e;
+}
+
+.theme-christmas .store-footer a:hover,
+.theme-christmas .store-footer button:hover {
+  color: #b52d36;
+}
+
+/* 响应式微调 */
+@media (max-width: 900px) {
+  .theme-christmas .postcard-postmark {
+    display: none;
+  }
+  .theme-christmas .postcard-copy {
+    width: 54%;
+  }
+  .theme-christmas .postcard-art-svg {
+    max-width: 60%;
+  }
+}
+
+@media (max-width: 700px) {
+  .theme-christmas .market-postcard {
+    margin-block: 24px 16px;
+    min-height: 210px;
+    box-shadow:
+      3px 3.5px 0 #102a38,
+      0 10px 24px rgba(16, 48, 70, 0.2),
+      inset 0 0 0 1.5px rgba(173, 222, 249, 0.28);
+  }
+  .theme-christmas .postcard-copy {
+    width: 60%;
+    padding: 26px 0 20px 18px;
+  }
+  .xmas-hero-pill {
+    margin-bottom: 8px;
+    padding: 3px 9px;
+    font-size: 10.5px;
+    gap: 5px;
+  }
+  .theme-christmas .postcard-copy h1 {
+    font-size: clamp(28px, 7.6vw, 42px);
+    text-shadow:
+      1px 1px #1c5b75,
+      2.5px 2.5px #b8323a;
+  }
+  .theme-christmas .postcard-art-svg {
+    height: auto;
+    width: min(64%, 290px);
+    max-width: none;
+    mask-image: linear-gradient(to right, transparent 0%, black 26%);
+  }
+  .theme-christmas .showcase-banner {
+    padding-top: 24px;
+  }
+  .theme-christmas .purchase-card {
+    padding-top: 28px;
+  }
+  .xmas-icicles {
+    height: 28px;
+  }
+  .xmas-frost-layer.is-hero .xmas-icicles {
+    height: 30px;
+  }
+  .xmas-frost-corner {
+    width: 56px;
+    height: 56px;
+  }
+  .xmas-snow-toggle {
+    padding: 7px 10px;
+    min-width: 42px;
+  }
+  .xmas-snow-toggle span {
+    display: none;
+  }
+  .xmas-santa-hat {
+    width: 24px;
+    height: 19px;
+    top: -8px;
+    right: -5px;
+  }
+}
+
+@media (max-width: 540px) {
+  .theme-christmas .store-header-actions {
+    gap: 6px;
+  }
+  .xmas-snow-toggle {
+    min-height: 40px;
+    min-width: 40px;
+    padding: 6px;
+  }
+  .theme-christmas .postcard-copy {
+    width: 72%;
+    padding-right: 12px;
+  }
+  .theme-christmas .postcard-copy p {
+    line-break: strict;
+    text-wrap: pretty;
+  }
+  .theme-christmas .postcard-art-svg {
+    width: min(58%, 224px);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb,
+  .xmas-snow-toggle.is-active svg {
+    animation: none;
+  }
+  .xmas-frost-sheen {
+    display: none;
+  }
+}

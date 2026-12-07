@@ -36,10 +36,17 @@ import GuideArticle, { usePublicGuides } from "./GuideArticle";
 import { isProductPath } from "./metadata";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
+import {
+  ChristmasGarland,
+  ChristmasSnow,
+  SnowToggleButton,
+  useSnowToggle,
+} from "./ChristmasFX";
 import { paymentSession, closeCashierWindow, hasCashierWindow } from "./paymentSession";
 
 function App() {
   const { site } = useSite();
+  const { snowEnabled, toggleSnow } = useSnowToggle();
   const [listing, setListing] = useState<{ path: string; catalog: Catalog } | null>(null);
   const [info, setInfo] = useState<"help" | "terms" | "privacy" | null>(null);
   const [toast, setToast] = useState("");
@@ -108,6 +115,8 @@ function App() {
       key={location.pathname}
       detail={detail}
       catalog={catalog}
+      snowEnabled={snowEnabled}
+      onToggleSnow={toggleSnow}
       onTerms={() => setInfo("terms")}
       onHelp={() => setInfo("help")}
       onCopy={copy}
@@ -115,19 +124,26 @@ function App() {
   );
 
   return (
-    <div className="app-shell">
+    <div className="app-shell theme-christmas">
+      <ChristmasSnow enabled={snowEnabled} />
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
       {!isShop && (
-        <header className="store-header container">
-          <SiteBrand />
-          <nav className="inner-nav" aria-label="主导航">
-            <NavLink to="/">选购商品</NavLink>
-            <NavLink to="/orders">我的订单</NavLink>
-            <NavLink to="/guide">购买指南</NavLink>
-          </nav>
-          <ContactButton onClick={() => setInfo("help")} />
+        <header className="store-header-shell store-inner-header-shell">
+          <div className="store-header container">
+            <SiteBrand />
+            <nav className="inner-nav" aria-label="主导航">
+              <NavLink to="/">选购商品</NavLink>
+              <NavLink to="/orders">我的订单</NavLink>
+              <NavLink to="/guide">购买指南</NavLink>
+            </nav>
+            <div className="store-header-actions">
+              <SnowToggleButton enabled={snowEnabled} onToggle={toggleSnow} />
+              <ContactButton onClick={() => setInfo("help")} />
+            </div>
+          </div>
+          <ChristmasGarland />
         </header>
       )}
       <main id="main-content" ref={mainRef} tabIndex={-1}>
