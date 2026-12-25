@@ -35,12 +35,14 @@ func TestNiuniuCheckoutReturnAndVerifiedDelivery(t *testing.T) {
 
 func TestNiuniuMultiTypeCheckoutPayAPIAndWeChatCallback(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "niuniu_multi.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "niuniu_multi.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if e != nil {
 		t.Fatal(e)
 	}
 	sql, _ := db.DB()
+	sql.SetMaxOpenConns(1)
 	defer sql.Close()
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	if e = model.AutoMigrate(db); e != nil {
 		t.Fatal(e)
 	}
@@ -139,12 +141,14 @@ func TestNiuniuMultiTypeCheckoutPayAPIAndWeChatCallback(t *testing.T) {
 
 func testLegacyCheckoutReturnAndVerifiedDelivery(t *testing.T, gateway string) {
 	gin.SetMode(gin.TestMode)
-	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "epay.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "epay.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if e != nil {
 		t.Fatal(e)
 	}
 	sql, _ := db.DB()
+	sql.SetMaxOpenConns(1)
 	defer sql.Close()
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	if e = model.AutoMigrate(db); e != nil {
 		t.Fatal(e)
 	}

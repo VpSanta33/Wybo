@@ -18,14 +18,26 @@ import (
 	"testing"
 )
 
-func TestAdminEntryAndPublicPrivacy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "api.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+func openRouterTestDB(t *testing.T, name string) *gorm.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), name) + "?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql, _ := db.DB()
-	defer sql.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
+	return db
+}
+
+func TestAdminEntryAndPublicPrivacy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openRouterTestDB(t, "api.db")
 	if err := model.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}

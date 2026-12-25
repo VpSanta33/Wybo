@@ -20,13 +20,14 @@ import (
 
 func TestStationHTTPHostAndAuthorizationBoundaries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "stations.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "stations.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if e != nil {
 		t.Fatal(e)
 	}
 	sql, _ := db.DB()
 	defer sql.Close()
 	sql.SetMaxOpenConns(1)
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	if e = model.AutoMigrate(db); e != nil {
 		t.Fatal(e)
 	}

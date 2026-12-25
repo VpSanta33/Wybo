@@ -16,7 +16,8 @@ import (
 
 func productPricingFixture(t *testing.T, price int64) (*Service, *gorm.DB, model.Product) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "pricing.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	dsn := filepath.Join(t.TempDir(), "pricing.db") + "?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +25,9 @@ func productPricingFixture(t *testing.T, price int64) (*Service, *gorm.DB, model
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	if err := db.AutoMigrate(&model.Product{}, &model.Card{}, &model.Order{}, &model.OrderItem{}); err != nil {
 		t.Fatal(err)
 	}

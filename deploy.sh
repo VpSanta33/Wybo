@@ -18,6 +18,7 @@ ADMIN_USER=""
 OUTPUT_DIR=""
 DRY_RUN=0
 ASSUME_YES=0
+SKIP_TESTS=0
 ACTION=install
 STEP=初始化
 
@@ -44,6 +45,7 @@ usage() {
   --admin-user NAME    首次管理员用户名，默认 admin
   --source-dir PATH    项目源码根目录，默认脚本所在目录
   --yes               不询问部署确认，并同意 Let's Encrypt 订阅协议
+  --skip-tests        跳过构建前的 go test（适合低配服务器快速更新）
   --dry-run           仅在输出目录生成配置；不安装、不联网、不启动服务
   --output-dir PATH   dry-run 输出目录，默认创建临时目录
   -h, --help          显示帮助
@@ -75,6 +77,7 @@ while (($#)); do
       esac
       shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
+    --skip-tests) SKIP_TESTS=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "未知参数：$1（使用 --help 查看帮助）" ;;
@@ -247,9 +250,20 @@ chown -R wybo:wybo "$BUILD_DIR"
 chmod 755 "$BUILD_DIR"
 # Positional parameters are intentionally expanded by the unprivileged child shell.
 # shellcheck disable=SC2016
+if ((SKIP_TESTS == 0)); then
+  log '正在运行后端单元测试（可使用 --skip-tests 跳过）...'
+  runuser -u wybo -- env PATH="$BUILD_PATH" GOCACHE=/var/cache/wybo/go-build GOMODCACHE=/var/cache/wybo/go-mod \
+    bash -c 'set -e; cd "$1"; go test ./...' \
+    bash "$BUILD_DIR/backend"
+else
+  log '已按 --skip-tests 跳过后端单元测试'
+fi
+log '正在编译后端二进制...'
+# shellcheck disable=SC2016
 runuser -u wybo -- env PATH="$BUILD_PATH" GOCACHE=/var/cache/wybo/go-build GOMODCACHE=/var/cache/wybo/go-mod \
-  bash -c 'set -e; cd "$1"; go test ./...; CGO_ENABLED=0 go build -trimpath -o "$2" ./cmd/server; CGO_ENABLED=0 go build -trimpath -o "$3" ./cmd/admin-recover' \
+  bash -c 'set -e; cd "$1"; CGO_ENABLED=0 go build -trimpath -o "$2" ./cmd/server; CGO_ENABLED=0 go build -trimpath -o "$3" ./cmd/admin-recover' \
   bash "$BUILD_DIR/backend" "$BUILD_DIR/wybo-server" "$BUILD_DIR/admin-recover"
+log '正在安装前端依赖并构建静态资源...'
 # shellcheck disable=SC2016
 runuser -u wybo -- env PATH="$BUILD_PATH" npm_config_cache=/var/cache/wybo/npm VITE_API_BASE_URL=/api/v1 VITE_DEMO_MODE=false \
   bash -c 'set -e; cd "$1"; npm ci --no-audit --no-fund; npm run build' bash "$BUILD_DIR/frontend"

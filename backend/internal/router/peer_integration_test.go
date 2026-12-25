@@ -34,7 +34,7 @@ type peerIntegrationSite struct {
 func newPeerIntegrationSite(t *testing.T) *peerIntegrationSite {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "peer.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "peer.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +43,7 @@ func newPeerIntegrationSite(t *testing.T) *peerIntegrationSite {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := model.AutoMigrate(db); err != nil {
 		t.Fatal(err)

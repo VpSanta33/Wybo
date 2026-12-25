@@ -1344,97 +1344,89 @@ export default function InSiteRedemption({
 
   return (
     <>
-      <section className="insite-launcher-section" aria-label="站内一键兑换充值">
-        <div className="insite-launcher-head">
-          <div>
-            <span className="insite-eyebrow">IN-SITE INSTANT RECHARGE</span>
-            <h3>站内一键兑换充值</h3>
-          </div>
-          {items.length > 1 && (
-            <span className="insite-summary-pill">
-              已完成 {doneCount} / {items.length}
-            </span>
-          )}
-        </div>
+      <div className="insite-strip-list" aria-label="站内一键兑换充值">
+        {items.map((r, idx) => {
+          const meta = statusMeta(r);
+          const guide = PRODUCT_GUIDES[r.product_type] || PRODUCT_GUIDES.gpt;
+          const subtitle = r.succeeded
+            ? [
+                r.account_email_masked || "已充值到账",
+                r.renewal_status
+                  ? RENEWAL_LABELS[r.renewal_status.toLowerCase()] || r.renewal_status
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : r.needs_captcha
+              ? "需要完成银行卡 3DS 安全验证"
+              : r.in_progress
+                ? STAGE_LABELS[r.stage] || STAGE_LABELS[r.status] || "充值处理中…"
+                : r.status !== "unredeemed" && r.last_message
+                  ? r.last_message
+                  : `已自动绑定卡密，弹窗填写 ${guide.title} 凭据即可直充`;
 
-        <div className="insite-launcher-list">
-          {items.map((r, idx) => {
-            const meta = statusMeta(r);
-            const guide = PRODUCT_GUIDES[r.product_type] || PRODUCT_GUIDES.gpt;
-            const subtitle = r.succeeded
-              ? [
-                  r.account_email_masked || "已充值到账",
-                  r.renewal_status
-                    ? RENEWAL_LABELS[r.renewal_status.toLowerCase()] || r.renewal_status
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : r.needs_captcha
-                ? "通道需要银行卡 3DS 安全验证，请点击弹窗完成"
-                : r.in_progress
-                  ? STAGE_LABELS[r.stage] || STAGE_LABELS[r.status] || "充值任务处理中…"
-                  : r.status !== "unredeemed" && r.last_message
-                    ? r.last_message
-                    : `免复制卡密 · 打开向导填写 ${guide.title} 账号凭据即可直充`;
-
-            return (
-              <div
-                key={r.card_id}
-                className={`insite-launcher-row ${r.succeeded ? "is-done" : ""}`}
-              >
-                <div className="insite-launcher-main">
-                  <span className={`insite-launcher-icon is-${meta.tone}`}>
-                    {r.succeeded ? (
-                      <CheckCircle2 size={18} />
-                    ) : r.needs_captcha ? (
-                      <ShieldAlert size={18} />
-                    ) : r.in_progress ? (
-                      <LoaderCircle size={18} className="spin" />
-                    ) : (
-                      <Zap size={18} />
-                    )}
-                  </span>
-                  <div className="insite-launcher-copy">
-                    <div className="insite-launcher-title">
-                      <strong>
-                        {items.length > 1 ? `第 ${idx + 1} 份 · ` : ""}
-                        {r.product_name || guide.title}
-                      </strong>
-                      <span className={`insite-status is-${meta.tone}`}>
-                        {meta.label}
+          return (
+            <div
+              key={r.card_id}
+              className={`insite-strip ${r.succeeded ? "is-done" : ""}`}
+            >
+              <div className="insite-launcher-main">
+                <span className={`insite-launcher-icon is-${meta.tone}`}>
+                  {r.succeeded ? (
+                    <CheckCircle2 size={18} />
+                  ) : r.needs_captcha ? (
+                    <ShieldAlert size={18} />
+                  ) : r.in_progress ? (
+                    <LoaderCircle size={18} className="spin" />
+                  ) : (
+                    <Zap size={18} />
+                  )}
+                </span>
+                <div className="insite-launcher-copy">
+                  <div className="insite-launcher-title">
+                    <strong>
+                      {items.length > 1
+                        ? `第 ${idx + 1} / ${items.length} 份 · ${r.product_name || guide.title}`
+                        : "站内一键兑换充值"}
+                    </strong>
+                    <span className={`insite-status is-${meta.tone}`}>
+                      {meta.label}
+                    </span>
+                    {items.length > 1 && idx === 0 && (
+                      <span className="insite-summary-pill">
+                        已完成 {doneCount}/{items.length}
                       </span>
-                    </div>
-                    <p>{subtitle}</p>
+                    )}
                   </div>
+                  <p>{subtitle}</p>
                 </div>
-                <button
-                  type="button"
-                  className={
-                    r.succeeded
-                      ? "insite-launcher-cta is-subtle"
-                      : r.needs_captcha
-                        ? "insite-launcher-cta is-warn"
-                        : "insite-launcher-cta is-primary"
-                  }
-                  onClick={() => setActiveCardId(r.card_id)}
-                >
-                  {r.succeeded
-                    ? "查看凭证"
-                    : r.needs_captcha
-                      ? "完成 3DS 验证"
-                      : r.in_progress
-                        ? "查看进度"
-                        : r.status !== "unredeemed"
-                          ? "重试充值"
-                          : "立即兑换充值"}
-                  <ArrowRight size={14} aria-hidden="true" />
-                </button>
               </div>
-            );
-          })}
-        </div>
-      </section>
+              <button
+                type="button"
+                className={
+                  r.succeeded
+                    ? "insite-launcher-cta is-subtle"
+                    : r.needs_captcha
+                      ? "insite-launcher-cta is-warn"
+                      : "insite-launcher-cta is-primary"
+                }
+                onClick={() => setActiveCardId(r.card_id)}
+              >
+                {r.succeeded
+                  ? "查看凭证"
+                  : r.needs_captcha
+                    ? "完成 3DS 验证"
+                    : r.in_progress
+                      ? "查看进度"
+                      : r.status !== "unredeemed"
+                        ? "重试充值"
+                        : "立即兑换充值"}
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
 
       {activeItem && (
         <RedemptionModal

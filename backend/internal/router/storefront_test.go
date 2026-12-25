@@ -29,11 +29,13 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "seo.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "seo.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	must(err)
 	sql, err := db.DB()
 	must(err)
+	sql.SetMaxOpenConns(1)
 	defer sql.Close()
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	must(model.AutoMigrate(db))
 	cfg := &config.Config{}
 	cfg.Server.PublicHost, cfg.Server.StationRoot, cfg.Server.Mode = "shop.example.test", "example.test", "release"
@@ -265,11 +267,13 @@ func TestStorefrontTopicGuidesAndSitemap(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "guides.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "guides.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	must(err)
 	sql, err := db.DB()
 	must(err)
+	sql.SetMaxOpenConns(1)
 	defer sql.Close()
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
 	must(model.AutoMigrate(db))
 	cfg := &config.Config{}
 	cfg.Server.PublicHost, cfg.Server.StationRoot, cfg.Server.Mode = "shop.example.test", "example.test", "release"

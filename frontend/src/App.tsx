@@ -507,175 +507,160 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
     }
   }
 
+  const [lookupOpen, setLookupOpen] = useState(false);
+
   return (
-    <section className="container inner-page order-page">
-      <Link to="/" className="back-link">
-        <ArrowLeft size={16} />
-        返回探索精选
-      </Link>
-      <div className="page-intro">
-        <h1>
-          我的订单 <Sparkles size={22} aria-hidden="true" />
-        </h1>
-        <p>查询付款状态、领取卡密，并查看对应的自助兑换指引。</p>
+    <section className="container inner-page orders-shell">
+      <div className="orders-topbar">
+        <div className="orders-topbar-left">
+          <h1>我的订单</h1>
+          {!order && <p>凭订单号与下单联系方式免登录查询与站内直充</p>}
+        </div>
+        <div className="orders-topbar-actions">
+          {order && (
+            <button
+              type="button"
+              className="orders-top-pill"
+              onClick={() => setLookupOpen((v) => !v)}
+            >
+              <Search size={14} aria-hidden="true" />
+              {lookupOpen ? "收起查询" : "查询其他订单"}
+            </button>
+          )}
+          <Link to="/" className="orders-top-pill is-ghost">
+            <ArrowLeft size={14} aria-hidden="true" />
+            返回精选
+          </Link>
+        </div>
       </div>
-      <div className="order-page-layout">
-        <div className="order-query-column">
-          <div className={`query-card ${order ? "has-result" : ""}`}>
-            <div className="query-card-heading">
-              <span className="benefit-icon">
-                <PackageCheck size={22} />
-              </span>
-              <div>
-                <h2>{order ? "已找到你的订单" : "查询订单"}</h2>
-                <p>
-                  {order
-                    ? "卡密和兑换入口见右侧详情"
-                    : "凭订单号与下单联系方式免登录查询"}
-                </p>
-              </div>
+
+      {(!order || lookupOpen) && (
+        <div className="orders-lookup-bar">
+          <form
+            className="orders-inline-form"
+            onSubmit={async (e) => {
+              await lookup(e);
+              setLookupOpen(false);
+            }}
+          >
+            <div className="orders-inline-field">
+              <label htmlFor="query-order" className="sr-only">
+                订单号
+              </label>
+              <input
+                id="query-order"
+                value={orderNo}
+                onChange={(e) => {
+                  setOrderNo(e.target.value);
+                  setError("");
+                }}
+                required
+                maxLength={64}
+                placeholder="输入订单号"
+                autoComplete="off"
+              />
             </div>
-            {error && <ErrorMessage>{error}</ErrorMessage>}
-            <details className="order-query-form" open={!order}>
-              <summary>
-                查询其他订单<span>展开表单</span>
-              </summary>
-              <form onSubmit={lookup}>
-                <div className="form-field">
-                  <label htmlFor="query-order">
-                    订单号 <span className="required">*</span>
-                  </label>
-                  <input
-                    id="query-order"
-                    value={orderNo}
-                    onChange={(e) => {
-                      setOrderNo(e.target.value);
-                      setOrder(null);
-                      setError("");
-                    }}
-                    required
-                    maxLength={64}
-                    placeholder="输入购买时的订单号"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="query-contact">
-                    下单时的联系方式 <span className="required">*</span>
-                  </label>
-                  <input
-                    id="query-contact"
-                    value={contact}
-                    onChange={(e) => {
-                      setContact(e.target.value);
-                      setOrder(null);
-                      setError("");
-                    }}
-                    required
-                    maxLength={128}
-                    placeholder="邮箱 / QQ / 其他联系方式"
-                    autoComplete="email"
-                    aria-describedby="query-contact-hint"
-                  />
-                  <small id="query-contact-hint">
-                    须与下单时填写的信息完全一致。
-                  </small>
-                </div>
-                <button
-                  className="button button-primary full-width"
-                  disabled={busy || cancelBusy}
-                >
-                  {busy ? (
-                    <LoaderCircle className="spin" size={18} />
-                  ) : (
-                    <Search size={18} />
-                  )}
-                  {busy ? "正在查询…" : "查询订单"}
-                  <ArrowRight size={17} />
-                </button>
-              </form>
-            </details>
-          </div>
-          <details className="order-history" open={!order}>
-            <summary>
-              <Clock3 size={16} aria-hidden="true" />
-              最近订单
-              <span>
-                {history.length ? `${history.length} 笔` : "当前浏览器"}
+            <div className="orders-inline-field">
+              <label htmlFor="query-contact" className="sr-only">
+                下单时的联系方式
+              </label>
+              <input
+                id="query-contact"
+                value={contact}
+                onChange={(e) => {
+                  setContact(e.target.value);
+                  setError("");
+                }}
+                required
+                maxLength={128}
+                placeholder="下单时的邮箱或联系方式"
+                autoComplete="email"
+              />
+            </div>
+            <button
+              className="button button-primary orders-inline-submit"
+              disabled={busy || cancelBusy}
+            >
+              {busy ? (
+                <LoaderCircle className="spin" size={16} />
+              ) : (
+                <Search size={16} />
+              )}
+              {busy ? "查询中…" : "查询订单"}
+            </button>
+          </form>
+
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+
+          {history.length > 0 && (
+            <div className="orders-history-strip" aria-label="最近订单">
+              <span className="orders-history-label">
+                <Clock3 size={13} aria-hidden="true" />
+                最近：
               </span>
-            </summary>
-            {history.length ? (
-              <div className="recent-orders">
-                {history.map((item) => (
+              <div className="orders-history-chips">
+                {history.slice(0, 6).map((item) => (
                   <button
                     key={item.order_no}
+                    type="button"
+                    className={`orders-history-chip ${
+                      orderNo === item.order_no ? "is-active" : ""
+                    }`}
                     disabled={busy || cancelBusy}
                     onClick={() => {
                       setOrderNo(item.order_no);
-                      setOrder(null);
                       setError("");
                       document.getElementById("query-contact")?.focus();
                     }}
                   >
-                    <ShoppingBag size={17} aria-hidden="true" />
-                    <span>
-                      <strong>{item.name}</strong>
-                      <small>{item.order_no}</small>
-                    </span>
-                    <ChevronRight size={16} aria-hidden="true" />
+                    <strong>{item.name}</strong>
+                    <span>#{item.order_no.slice(-6)}</span>
                   </button>
                 ))}
               </div>
-            ) : (
-              <p className="muted" style={{ marginTop: 10 }}>
-                这里会显示本浏览器最近创建的订单。
-              </p>
-            )}
-            <p className="order-aside-note">
-              <ShieldCheck size={14} aria-hidden="true" />
-              仅保存订单记录，不保存联系方式。
-            </p>
-          </details>
-        </div>
-
-        <section
-          className={`query-result-card ${!order ? "is-empty" : ""}`}
-          aria-label="订单查询结果"
-          aria-busy={busy}
-        >
-          {order ? (
-            <>
-              <div className="query-result-heading">
-                <h2 ref={resultRef} tabIndex={-1}>
-                  订单查询结果
-                </h2>
-                {["pending", "paid"].includes(order.status) && (
-                  <span>状态自动更新</span>
-                )}
-              </div>
-              <OrderResult
-                order={order}
-                onCopy={onCopy}
-                busy={busy}
-                cancelBusy={cancelBusy}
-                onRefresh={() => lookup()}
-                onCancel={cancel}
-                onViewOrder={(number) => lookup(undefined, number)}
-              />
-            </>
-          ) : (
-            <div className="order-lookup-empty">
-              <SiteLogo url={site.site_logo} />
-              <h2>输入订单号与联系方式</h2>
-              <p>提交查询信息后，即可查看付款状态、卡密内容与兑换说明。</p>
-              <span>
-                <ShieldCheck size={15} aria-hidden="true" />
-                无需登录，验证订单凭证即可领取
-              </span>
             </div>
           )}
+
+          {!order && (
+            <p className="orders-lookup-hint">
+              <ShieldCheck size={14} aria-hidden="true" />
+              无需登录，仅本浏览器暂存最近订单号，绝不保存您的联系方式。
+            </p>
+          )}
+        </div>
+      )}
+
+      {order ? (
+        <section
+          className="orders-receipt-card"
+          aria-label="订单详情"
+          aria-busy={busy}
+        >
+          <span ref={resultRef} tabIndex={-1} className="sr-only">
+            订单 {order.order_no} 详情
+          </span>
+          <OrderResult
+            order={order}
+            onCopy={onCopy}
+            busy={busy}
+            cancelBusy={cancelBusy}
+            onRefresh={() => lookup()}
+            onCancel={cancel}
+            onViewOrder={(number) => {
+              setLookupOpen(false);
+              void lookup(undefined, number);
+            }}
+          />
         </section>
-      </div>
+      ) : (
+        <div className="orders-empty-compact">
+          <SiteLogo url={site.site_logo} />
+          <div>
+            <strong>等待查询订单</strong>
+            <p>输入上方订单号与下单联系方式后，将在此直接展示卡密与站内直充入口。</p>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
