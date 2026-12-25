@@ -15,6 +15,7 @@ https://github.com/lobehub/lobe-icons
 - `perplexity.svg`: upstream `icons/perplexity-color.svg` (v1.107.0)
 - `cursor.svg`: upstream `icons/cursor.svg` (v1.107.0)
 - `windsurf.svg`: upstream `icons/windsurf.svg` (v1.107.0)
+- `github-copilot.svg`: upstream `icons/githubcopilot.svg`
 - `copilot.svg`: upstream `icons/copilot-color.svg` (v1.107.0)
 - `openclaw.svg`: upstream `icons/openclaw-color.svg` (v1.107.0)
 - `manus.svg`: upstream `icons/manus.svg` (v1.107.0)

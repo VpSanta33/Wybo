@@ -80,7 +80,7 @@ const MONO_BRAND_IDS = new Set([
   "kimi",
   "openrouter",
   "windsurf",
-  "copilot",
+  "github-copilot",
   "elevenlabs",
   "suno",
   "runway",

@@ -142,6 +142,12 @@ const brands: ProductBrand[] = [
     match: /\bcursor\b/i,
   },
   { id: "windsurf", name: "Windsurf", image: "/brands/windsurf.svg" },
+  {
+    id: "github-copilot",
+    name: "GitHub Copilot",
+    image: "/brands/github-copilot.svg",
+    match: /github(?:\s*copilot)?|\bgh[\s_-]*copilot\b/i,
+  },
   { id: "copilot", name: "Copilot", image: "/brands/copilot.svg" },
   { id: "openclaw", name: "OpenClaw", image: "/brands/openclaw.svg" },
   {
@@ -260,6 +266,14 @@ const brandAuras: Record<string, BrandAura> = {
     passBg: "linear-gradient(135deg, #181B2C 0%, #313866 56%, #4F46E5 100%)",
     coverBg:
       "radial-gradient(circle at 75% 24%, rgba(99, 102, 241, 0.22), transparent 55%), radial-gradient(circle at 20% 80%, rgba(14, 165, 233, 0.16), transparent 55%), linear-gradient(145deg, #F3F5FF 0%, #E8EEFD 100%)",
+  },
+  "github-copilot": {
+    maker: "GITHUB",
+    kickerColor: "#5B21B6",
+    washBg: "#F3F1FA",
+    passBg: "linear-gradient(135deg, #161B22 0%, #2D264B 56%, #6E40C9 100%)",
+    coverBg:
+      "radial-gradient(circle at 24% 22%, rgba(110, 64, 201, 0.22), transparent 54%), radial-gradient(circle at 80% 82%, rgba(56, 139, 253, 0.18), transparent 55%), linear-gradient(145deg, #F4F2FA 0%, #EEF4FC 100%)",
   },
   deepseek: {
     maker: "DEEPSEEK",
