@@ -36,6 +36,7 @@ const tabs = [
       "site_footer",
       "default_redeem_url",
       "bigejia_enabled",
+      "bigejia_verify",
     ],
   },
   {
@@ -459,6 +460,13 @@ function SettingsForm({
                       <span>公开输出 /bigejia.json 价目表</span>
                     </label>
                   </Field>
+                  {input(
+                    "bigejia_verify",
+                    "比个价认领验证码（verify）",
+                    "输出在 /bigejia.json 最外层 verify 字段用于认领店铺；认领成功后清空保存即可移除。",
+                    "text",
+                    120,
+                  )}
                 </div>
               </section>
             </>

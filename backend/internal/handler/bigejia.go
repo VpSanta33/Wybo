@@ -31,6 +31,7 @@ type bigejiaFeed struct {
 	Format   string        `json:"format"`
 	Name     string        `json:"name"`
 	Currency string        `json:"currency"`
+	Verify   string        `json:"verify,omitempty"`
 	Items    []bigejiaItem `json:"items"`
 }
 
@@ -104,6 +105,7 @@ func (h *Handler) BigejiaFeed(c *gin.Context) {
 		Format:   bigejiaFormat,
 		Name:     name,
 		Currency: bigejiaCurrency,
+		Verify:   svc.BigejiaVerify(),
 		Items:    items,
 	}
 

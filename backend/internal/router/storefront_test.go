@@ -445,6 +445,7 @@ func TestBigejiaPriceFeed(t *testing.T) {
 		Format   string `json:"format"`
 		Name     string `json:"name"`
 		Currency string `json:"currency"`
+		Verify   string `json:"verify"`
 		Items    []struct {
 			ID     string  `json:"id"`
 			Title  string  `json:"title"`
@@ -455,7 +456,7 @@ func TestBigejiaPriceFeed(t *testing.T) {
 		} `json:"items"`
 	}
 	must(json.Unmarshal(w.Body.Bytes(), &feed))
-	if feed.Format != "bigejia.v1" || feed.Name != "泡泡铺" || feed.Currency != "CNY" {
+	if feed.Format != "bigejia.v1" || feed.Name != "泡泡铺" || feed.Currency != "CNY" || feed.Verify != "hmd-706d27f1" {
 		t.Fatalf("unexpected feed envelope: %+v", feed)
 	}
 	if len(feed.Items) != 4 {
@@ -478,8 +479,11 @@ func TestBigejiaPriceFeed(t *testing.T) {
 		t.Fatalf("unexpected manual item: %+v", it)
 	}
 
-	// Sub-station gets station name, retail price, and authorized items only
+	// Sub-station gets station name, retail price, and authorized items only (no main-store verify token)
 	subW := doReq("GET", "sub.example.test", "/bigejia.json", 200)
+	if strings.Contains(subW.Body.String(), `"verify"`) {
+		t.Fatalf("main verify token leaked to sub-station: %s", subW.Body.String())
+	}
 	var subFeed struct {
 		Name  string `json:"name"`
 		Items []struct {
@@ -490,6 +494,16 @@ func TestBigejiaPriceFeed(t *testing.T) {
 	must(json.Unmarshal(subW.Body.Bytes(), &subFeed))
 	if subFeed.Name != "分站小铺" || len(subFeed.Items) != 1 || subFeed.Items[0].Price != 138 || subFeed.Items[0].URL != fmt.Sprintf("https://sub.example.test/p/%d", pInStock.ID) {
 		t.Fatalf("unexpected sub-station feed: %+v", subFeed)
+	}
+
+	// Clearing bigejia_verify removes verify field cleanly; setting a new one updates it
+	must(svc.UpdateSettings(map[string]string{"bigejia_verify": ""}))
+	if cleared := doReq("GET", "shop.example.test", "/bigejia.json", 200).Body.String(); strings.Contains(cleared, `"verify"`) {
+		t.Fatalf("verify field not omitted when cleared: %s", cleared)
+	}
+	must(svc.UpdateSettings(map[string]string{"bigejia_verify": "hmd-custom99"}))
+	if updated := doReq("GET", "shop.example.test", "/bigejia.json", 200).Body.String(); !strings.Contains(updated, `"verify": "hmd-custom99"`) {
+		t.Fatalf("updated verify field missing: %s", updated)
 	}
 
 	// Paused station returns 404
