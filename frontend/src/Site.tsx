@@ -131,7 +131,9 @@ export function SiteBrand() {
       </span>
       <span className="store-wordmark">
         <strong title={site.site_name}>{site.site_name}</strong>
-        {site.site_brand && site.site_brand !== site.site_name && <small>{site.site_brand}</small>}
+        {site.site_brand && site.site_brand !== site.site_name && (
+          <small>{site.site_brand.toUpperCase()}</small>
+        )}
       </span>
     </Link>
   );

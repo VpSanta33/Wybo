@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Download,
   ExternalLink,
   KeyRound,
   LoaderCircle,
   Lock,
+  Puzzle,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
@@ -35,20 +38,24 @@ type ProductGuide = {
   placeholder: string;
   helpLink?: string;
   helpLinkLabel?: string;
+  pluginDownloadUrl?: string;
+  pluginFilename?: string;
+  pluginName?: string;
+  pluginVersion?: string;
   steps: string[];
 };
 
 const PRODUCT_GUIDES: Record<string, ProductGuide> = {
   gpt: {
     title: "ChatGPT",
-    inputLabel: "ChatGPT Session JSON",
-    placeholder: '{"user":{"email":"..."},"sessionToken":"...","accessToken":"..."}',
+    inputLabel: "ChatGPT 完整 Session JSON",
+    placeholder: '{"user":{"email":"..."},"sessionToken":"...","accessToken":"...","statsigContext":{...}}',
     helpLink: "https://chatgpt.com/api/auth/session",
     helpLinkLabel: "获取 Session JSON",
     steps: [
       "在浏览器先登录需要充值的 ChatGPT 账号。",
-      "点击右上角按钮打开 chatgpt.com/api/auth/session，全选并复制整段 JSON。",
-      "粘贴到下方输入框，系统将在本地即时校验账号邮箱与字段完整性。",
+      "点击右上角按钮打开 chatgpt.com/api/auth/session，全选并复制整段完整 JSON（须含 sessionToken 与 statsigContext，仅贴 eyJ 开头的 Access Token 会被拒绝）。",
+      "粘贴到下方输入框，点击安全检查即可核验账号套餐、到期时间、续费状态与半价资格。",
     ],
   },
   claude: {
@@ -77,25 +84,31 @@ const PRODUCT_GUIDES: Record<string, ProductGuide> = {
   },
   x: {
     title: "X Premium",
-    inputLabel: "X 账号凭据 JSON",
-    placeholder: '{"auth_token":"...","ct0":"...","twid":"u%3D..."}',
+    inputLabel: "X 账号 auth_token",
+    placeholder: '粘贴 x.com 的 auth_token（可填裸值、含 auth_token= 的 Cookie 串或 {"auth_token":"..."}）',
     helpLink: "https://x.com",
     helpLinkLabel: "打开 X 官网",
     steps: [
       "在浏览器登录目标 X 账号。",
-      "在开发者工具 Cookies 中获取 auth_token、ct0 与 twid（可选）。",
-      "按 JSON 格式粘贴到下方，点击执行安全检查。",
+      "按 F12 打开开发者工具 → Application → Cookies → https://x.com，复制 auth_token 的值（无需 ct0）。",
+      "粘贴到下方输入框，点击执行安全检查。",
     ],
   },
   gemini: {
-    title: "Gemini",
-    inputLabel: "Google / Gemini 账号凭据",
-    placeholder: "粘贴账号凭据或 Cookie（按商品说明格式填写）",
-    helpLink: "https://gemini.google.com",
-    helpLinkLabel: "打开 Gemini 官网",
+    title: "Gemini / Google One AI",
+    inputLabel: "Google 登录 Cookie JSON",
+    placeholder:
+      '粘贴插件一键复制的 Google Cookie JSON（{"format":"google-cookie-export/v1","email":"...","cookies":[...]}），或点击右侧导入 .json 文件',
+    helpLink: "https://myaccount.google.com/",
+    helpLinkLabel: "打开 Google 账号页",
+    pluginDownloadUrl: "/downloads/popo-gemini-cookie-helper.zip",
+    pluginFilename: "popo-gemini-cookie-helper.zip",
+    pluginName: "泡泡铺 Gemini Cookie 助手",
+    pluginVersion: "v1.0.0",
     steps: [
-      "请先确认目标账号满足商品说明中的地区与资格要求。",
-      "按商品说明粘贴对应凭据，提交后自动开始处理。",
+      "点击上方「下载浏览器插件」下载 popo-gemini-cookie-helper.zip 并解压到本地文件夹。",
+      "在 Chrome / Edge 地址栏打开 chrome://extensions，开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择解压后的文件夹。",
+      "在浏览器登录目标 Google 账号后，点击右上角插件图标，核对邮箱后点「一键复制 Gemini Cookie」，再粘贴到下方（或点「导入 .json 文件」）。",
     ],
   },
   nous: {
@@ -119,9 +132,14 @@ const PRODUCT_GUIDES: Record<string, ProductGuide> = {
   },
   opencode: {
     title: "opencode",
-    inputLabel: "opencode 账号凭据",
-    placeholder: "粘贴 opencode 登录会话凭据",
-    steps: ["登录目标 opencode 账号后，按商品说明粘贴登录会话凭据。"],
+    inputLabel: "opencode 登录 Cookie（__Host-console_session）",
+    placeholder: "粘贴 __Host-console_session=st_... 或 st_... 令牌",
+    helpLink: "https://opencode.ai",
+    helpLinkLabel: "打开 opencode 官网",
+    steps: [
+      "在浏览器登录目标 opencode.ai 账号。",
+      "在开发者工具 Cookies 中复制 __Host-console_session 的值（以 st_ 开头）粘贴到下方。",
+    ],
   },
 };
 
@@ -214,12 +232,124 @@ function cleanupStripeChallengeIframes() {
 function inspectLocalCredential(productType: string, raw: string): {
   valid: boolean;
   email?: string;
+  info?: string;
   warning?: string;
   error?: string;
 } {
   const value = raw.trim();
   if (!value) return { valid: false };
+  if (productType === "gemini") {
+    const byteLen = new TextEncoder().encode(value).length;
+    if (byteLen > 262144) {
+      return {
+        valid: false,
+        error: "Google Cookie 内容超过 256KB 上限，请使用上方「泡泡铺 Gemini Cookie 助手」重新导出",
+      };
+    }
+    const coreNames = new Set([
+      "SID",
+      "SAPISID",
+      "APISID",
+      "__Secure-1PSID",
+      "__Secure-3PSID",
+      "__Secure-1PAPISID",
+    ]);
+    if (value.startsWith("{") || value.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (Array.isArray(parsed)) {
+          const hasCore = parsed.some(
+            (c) =>
+              c &&
+              typeof c === "object" &&
+              typeof (c as { name?: unknown }).name === "string" &&
+              coreNames.has((c as { name: string }).name),
+          );
+          if (!parsed.length || !hasCore) {
+            return {
+              valid: false,
+              error:
+                "该 Cookie 数组缺少 Google 核心登录态（SID / SAPISID / __Secure-1PSID 等），请确认已在浏览器登录目标 Google 账号后使用插件重新复制",
+            };
+          }
+          return {
+            valid: true,
+            info: `已识别有效 Google 登录 Cookie（共 ${parsed.length} 条），可以进入下一步确认充值。`,
+          };
+        }
+        if (parsed && typeof parsed === "object") {
+          const obj = parsed as Record<string, unknown>;
+          const email = typeof obj.email === "string" ? obj.email : undefined;
+          if (Array.isArray(obj.cookies)) {
+            const hasCore = obj.cookies.some(
+              (c) =>
+                c &&
+                typeof c === "object" &&
+                typeof (c as { name?: unknown }).name === "string" &&
+                coreNames.has((c as { name: string }).name),
+            );
+            if (!obj.cookies.length || !hasCore) {
+              return {
+                valid: false,
+                email,
+                error:
+                  "Cookie JSON 缺少 Google 核心登录态（SID / SAPISID / __Secure-1PSID 等），请先登录目标 Google 账号后再用插件一键复制",
+              };
+            }
+            return {
+              valid: true,
+              email,
+              info: `已识别完整 Google 登录 Cookie（共 ${obj.cookies.length} 条），可以进入下一步确认充值。`,
+            };
+          }
+          if (typeof obj.email === "string" && typeof obj.password === "string") {
+            return {
+              valid: true,
+              email,
+              warning: "已识别账号密码 JSON，建议优先使用上方浏览器插件复制 Google Cookie 以提高成功率。",
+            };
+          }
+        }
+        return {
+          valid: false,
+          error:
+            "JSON 中未找到 cookies 列表，请使用上方「泡泡铺 Gemini Cookie 助手」点击一键复制后粘贴",
+        };
+      } catch {
+        return {
+          valid: false,
+          error:
+            "Google Cookie JSON 格式不完整，请确认完整复制了插件输出的全部内容或直接导入 .json 文件",
+        };
+      }
+    }
+    if (/(?:__Secure-1PSID|SAPISID|SID)=/.test(value)) {
+      return {
+        valid: true,
+        info: "已识别 Google 原始 Cookie 串，可以进入下一步确认充值。",
+      };
+    }
+    if (value.startsWith("1//") || value.includes("----")) {
+      return {
+        valid: true,
+        email: value.includes("----") ? value.split("----")[0]?.trim() : undefined,
+        warning: "已识别备用凭据格式，建议优先使用上方浏览器插件复制 Google Cookie。",
+      };
+    }
+    return {
+      valid: false,
+      error:
+        "未识别到有效的 Google Cookie，请先下载并安装上方「泡泡铺 Gemini Cookie 助手」，一键复制后再粘贴",
+    };
+  }
   if (productType === "gpt") {
+    if (/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/.test(value)) {
+      return {
+        valid: false,
+        error:
+          "仅贴 eyJ 开头的 Access Token 会被拒绝，请打开 chatgpt.com/api/auth/session 复制整段完整 JSON（需含 sessionToken）",
+      };
+    }
     try {
       const parsed = JSON.parse(value) as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -259,7 +389,7 @@ function inspectLocalCredential(productType: string, raw: string): {
         return {
           valid: true,
           email,
-          warning: `已识别到 sessionToken，但缺少建议字段（${missing.join("、")}），如预检失败请重新完整复制页面全部内容`,
+          warning: `已识别到 sessionToken，但缺少建议字段（${missing.join("、")}），如预检提示不完整请重新完整复制页面全部内容`,
         };
       }
       return { valid: true, email };
@@ -280,17 +410,108 @@ function inspectLocalCredential(productType: string, raw: string): {
     return { valid: true };
   }
   if (productType === "x") {
-    try {
-      const parsed = JSON.parse(value) as Record<string, unknown>;
-      if (!parsed.auth_token || !parsed.ct0) {
-        return { valid: false, error: "X 凭据 JSON 须包含 auth_token 与 ct0 字段" };
+    if (value.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(value) as Record<string, unknown>;
+        if (!parsed.auth_token) {
+          return { valid: false, error: "X 凭据 JSON 须包含 auth_token 字段" };
+        }
+        return { valid: true };
+      } catch {
+        return { valid: false, error: 'X 凭据 JSON 格式不正确，可直接粘贴 auth_token 裸值或 {"auth_token":"..."}' };
       }
-      return { valid: true };
-    } catch {
-      return { valid: false, error: "请按 JSON 格式填写 X 凭据，例如 {\"auth_token\":\"...\",\"ct0\":\"...\"}" };
     }
+    return { valid: true };
   }
   return { valid: true };
+}
+
+function formatPlanLabel(plan?: string): string {
+  const raw = (plan || "").trim();
+  if (!raw) return "未识别";
+  const lower = raw.toLowerCase();
+  const map: Record<string, string> = {
+    free: "Free（免费版）",
+    go: "Go",
+    plus: "Plus",
+    chatgptplusplan: "Plus",
+    plus_half: "Plus 半价",
+    pro: "Pro",
+    pro_5x: "Pro 5x",
+    pro_20x: "Pro 20x",
+    pro_50x: "Pro 50x",
+    promax: "Pro 50x",
+    chatgptpromax: "Pro 50x",
+    team: "Team",
+    max_5x: "Max 5x",
+    max_20x: "Max 20x",
+  };
+  return map[lower] || raw;
+}
+
+function formatSubStatusLabel(pf: RedeemPreflightResult): {
+  label: string;
+  tone: "ok" | "warn" | "muted";
+} {
+  if (pf.is_delinquent) return { label: "欠费 / 宽限期", tone: "warn" };
+  const s = (pf.subscription_status || "").toLowerCase().trim();
+  if (s === "active" || s === "trialing" || pf.has_active_subscription === true) {
+    return { label: "有效", tone: "ok" };
+  }
+  if (s === "past_due" || s === "unpaid" || s === "grace_period") {
+    return { label: "宽限期 / 待处理", tone: "warn" };
+  }
+  if (
+    s === "inactive" ||
+    s === "canceled" ||
+    s === "cancelled" ||
+    s === "none" ||
+    pf.has_active_subscription === false ||
+    (pf.current_plan || "").toLowerCase() === "free"
+  ) {
+    return { label: "未订阅", tone: "muted" };
+  }
+  return { label: pf.subscription_status || "上游未提供", tone: "muted" };
+}
+
+function formatDateTime(iso?: string): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatRemainingDuration(iso?: string): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const diff = ms - Date.now();
+  if (diff <= 0) return "已到期";
+  const totalMin = Math.floor(diff / 60000);
+  const days = Math.floor(totalMin / (60 * 24));
+  const hours = Math.floor((totalMin % (60 * 24)) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟`;
+  return `${Math.max(1, mins)} 分钟`;
+}
+
+function formatSubscriptionSource(src?: string): string {
+  const s = (src || "").toLowerCase().trim();
+  if (!s) return "上游未提供";
+  if (s.includes("web")) return "网页端";
+  if (s.includes("apple") || s.includes("ios")) return "Apple App Store";
+  if (s.includes("google") || s.includes("android") || s.includes("play")) return "Google Play";
+  if (s.includes("mobile")) return "移动端";
+  return src || "上游未提供";
+}
+
+function formatQuotePrice(minor?: number, currency?: string, exponent = 2): string {
+  if (!minor || minor <= 0) return "";
+  const val = (minor / Math.pow(10, exponent)).toFixed(exponent);
+  return `${(currency || "USD").toUpperCase()} ${val}`;
 }
 
 function statusMeta(r: CardRedemptionView): {
@@ -348,6 +569,24 @@ function RedemptionModal({
   const [captchaNotice, setCaptchaNotice] = useState("");
   const captchaExpiredRef = useRef(false);
   const autoPreviewRanRef = useRef(false);
+  const cookieFileInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleImportCookieFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 262144) {
+      setError("所选文件超过 256KB 上限，请确认选择的是插件导出的 Google Cookie .json 文件");
+      return;
+    }
+    try {
+      const text = await file.text();
+      setSessionInput(text.trim());
+      setError("");
+    } catch {
+      setError("读取文件失败，请改为在插件中点击「一键复制」后粘贴");
+    }
+  }
 
   const guide = PRODUCT_GUIDES[rec.product_type] || PRODUCT_GUIDES.gpt;
   const localCheck = useMemo(
@@ -792,6 +1031,33 @@ function RedemptionModal({
           {/* Step 2: Credential Input + Local Live Parser */}
           {!rec.succeeded && !rec.in_progress && step === 2 && (
             <div className="insite-step-panel">
+              {guide.pluginDownloadUrl && (
+                <div className="insite-plugin-card">
+                  <div className="insite-plugin-main">
+                    <span className="insite-plugin-icon" aria-hidden="true">
+                      <Puzzle size={19} />
+                    </span>
+                    <div className="insite-plugin-copy">
+                      <strong>
+                        {guide.pluginName || "Gemini Cookie 浏览器插件"}
+                        {guide.pluginVersion && (
+                          <small>{guide.pluginVersion}</small>
+                        )}
+                      </strong>
+                      <p>Chrome / Edge 通用 · 仅在本地读取 Google Cookie，不向第三方上传</p>
+                    </div>
+                  </div>
+                  <a
+                    href={guide.pluginDownloadUrl}
+                    download={guide.pluginFilename || "popo-gemini-cookie-helper.zip"}
+                    className="insite-plugin-dl"
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    下载插件 (.zip)
+                  </a>
+                </div>
+              )}
+
               <div className="insite-guide-box">
                 <div className="insite-guide-head">
                   <strong>
@@ -816,10 +1082,33 @@ function RedemptionModal({
                 </ol>
               </div>
 
-              <label className="insite-field">
-                <span>{guide.inputLabel}</span>
+              <div className="insite-field">
+                <div className="insite-field-top">
+                  <label htmlFor="insite-credential-textarea">{guide.inputLabel}</label>
+                  {rec.product_type === "gemini" && (
+                    <>
+                      <input
+                        ref={cookieFileInputRef}
+                        type="file"
+                        accept=".json,application/json,text/plain"
+                        className="sr-only"
+                        onChange={(e) => void handleImportCookieFile(e)}
+                      />
+                      <button
+                        type="button"
+                        className="insite-import-btn"
+                        disabled={!!busy}
+                        onClick={() => cookieFileInputRef.current?.click()}
+                      >
+                        <Upload size={12} aria-hidden="true" />
+                        导入 .json 文件
+                      </button>
+                    </>
+                  )}
+                </div>
                 <textarea
-                  rows={rec.product_type === "gpt" ? 5 : 3}
+                  id="insite-credential-textarea"
+                  rows={rec.product_type === "gpt" || rec.product_type === "gemini" ? 5 : 3}
                   autoComplete="off"
                   spellCheck={false}
                   autoFocus
@@ -831,7 +1120,7 @@ function RedemptionModal({
                   }}
                   placeholder={guide.placeholder}
                 />
-              </label>
+              </div>
 
               {sessionInput.trim() && (
                 <div
@@ -853,7 +1142,12 @@ function RedemptionModal({
                   ) : localCheck.warning ? (
                     <p>{localCheck.warning}</p>
                   ) : (
-                    <p>格式校验通过，可以进入下一步安全检查。</p>
+                    <p>
+                      {localCheck.info ||
+                        (rec.supports_preflight
+                          ? "格式校验通过，可以进入下一步安全检查。"
+                          : "格式校验通过，可以进入下一步确认充值。")}
+                    </p>
                   )}
                 </div>
               )}
@@ -865,95 +1159,266 @@ function RedemptionModal({
             </div>
           )}
 
-          {/* Step 3: Preflight Result & Optional Grace-Period Recovery */}
-          {!rec.succeeded && !rec.in_progress && step === 3 && preflight && (
-            <div className="insite-step-panel">
-              <div className="insite-preflight-card">
-                <div className="insite-preflight-head">
-                  <ShieldCheck size={18} aria-hidden="true" />
-                  <strong>账号安全检查通过</strong>
-                </div>
-                <dl className="insite-receipt-meta">
-                  {preflight.account_email_masked && (
-                    <div>
-                      <dt>目标账号</dt>
-                      <dd>{preflight.account_email_masked}</dd>
-                    </div>
-                  )}
-                  {preflight.current_plan && (
-                    <div>
-                      <dt>当前套餐</dt>
-                      <dd>{preflight.current_plan}</dd>
-                    </div>
-                  )}
-                  {preflight.subscription_status && (
-                    <div>
-                      <dt>订阅状态</dt>
-                      <dd>{preflight.subscription_status}</dd>
-                    </div>
-                  )}
-                  <div>
-                    <dt>充值资格</dt>
-                    <dd>
-                      {preflight.subscription_recovery_required
-                        ? "需先解除宽限期原订阅"
-                        : preflight.eligible
-                          ? "符合充值条件"
-                          : "暂不符合条件"}
-                    </dd>
-                  </div>
-                </dl>
-                {preflight.message && (
-                  <p className="insite-preflight-msg">{preflight.message}</p>
-                )}
-                {preflight.warnings?.length > 0 && (
-                  <ul className="insite-warning-list">
-                    {preflight.warnings.map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+          {/* Step 3: Complete Account Preflight Inspection & Optional Grace-Period Recovery */}
+          {!rec.succeeded && !rec.in_progress && step === 3 && preflight && (() => {
+            const subMeta = formatSubStatusLabel(preflight);
+            const displayEmail =
+              preflight.account_email ||
+              preflight.account_email_masked ||
+              localCheck.email ||
+              "已识别账号";
+            const planExpiresStr = formatDateTime(preflight.plan_expires_at);
+            const remainingStr = formatRemainingDuration(preflight.plan_expires_at);
+            const lastPayTimeStr = formatDateTime(preflight.last_payment_at);
+            const isGPT = rec.product_type === "gpt";
+            const isGrok = rec.product_type === "grok";
+            const blockingText = preflight.blocking_reason || preflight.quote_error;
 
-              {preflight.subscription_recovery_required && (
-                <div className="insite-recovery-box">
-                  <strong>
-                    <AlertTriangle size={15} aria-hidden="true" /> 检测到宽限期原订阅
-                  </strong>
-                  <p>
-                    {preflight.recovery_message ||
-                      "该账号当前处于旧订阅宽限期，须先解除原订阅后才能绑定本次新会员。"}
-                  </p>
-                  <label className="insite-check-row">
-                    <input
-                      type="checkbox"
-                      checked={recoverChecked}
-                      disabled={!!busy}
-                      onChange={(e) => setRecoverChecked(e.target.checked)}
-                    />
-                    我已了解风险，确认解除该账号的宽限期原订阅
-                  </label>
-                  <div>
+            // Grok first-month discount summary if available
+            const grokPromoEntries = isGrok && preflight.promotions
+              ? Object.entries(preflight.promotions).filter(([, p]) => p.kind === "first_month_discount")
+              : [];
+
+            return (
+              <div className="insite-step-panel">
+                <div className={`insite-inspect-card ${preflight.eligible ? "is-eligible" : "is-blocked"}`}>
+                  <div className="insite-inspect-head">
+                    <div className="insite-inspect-identity">
+                      <span className={`insite-inspect-badge ${preflight.eligible ? "is-ok" : "is-warn"}`}>
+                        {preflight.eligible ? (
+                          <ShieldCheck size={16} aria-hidden="true" />
+                        ) : (
+                          <ShieldAlert size={16} aria-hidden="true" />
+                        )}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <strong className="insite-inspect-email" title={displayEmail}>
+                          {displayEmail}
+                        </strong>
+                        <span className={`insite-inspect-verdict ${preflight.eligible ? "is-ok" : "is-warn"}`}>
+                          {preflight.subscription_recovery_required
+                            ? "需先解除宽限期原订阅"
+                            : preflight.eligible
+                              ? "账号安全检查通过 · 符合充值条件"
+                              : "当前账号暂不满足充值条件"}
+                        </span>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className="button button-primary"
-                      disabled={!!busy || !recoverChecked}
-                      onClick={() => void handleRecoverSubscription()}
+                      className="insite-recheck-btn"
+                      disabled={!!busy}
+                      onClick={() => void handleRunPreflight()}
                     >
-                      {busy === "recover" ? (
-                        <>
-                          <LoaderCircle size={15} className="spin" />
-                          正在解除原订阅…
-                        </>
-                      ) : (
-                        "确认解除原订阅"
-                      )}
+                      <RefreshCw size={13} className={busy === "preflight" ? "spin" : ""} aria-hidden="true" />
+                      重新检查
                     </button>
                   </div>
+
+                  <dl className="insite-inspect-grid">
+                    <div>
+                      <dt>当前套餐</dt>
+                      <dd>{formatPlanLabel(preflight.current_plan)}</dd>
+                    </div>
+                    <div>
+                      <dt>订阅状态</dt>
+                      <dd className={`is-tone-${subMeta.tone}`}>{subMeta.label}</dd>
+                    </div>
+
+                    {(isGPT || planExpiresStr) && (
+                      <>
+                        <div>
+                          <dt>套餐到期</dt>
+                          <dd className={!planExpiresStr ? "is-muted" : "is-mono"}>
+                            {planExpiresStr ||
+                              (subMeta.tone === "muted" ? "无有效订阅" : "上游未提供")}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>剩余</dt>
+                          <dd className={!remainingStr ? "is-muted" : "is-mono"}>
+                            {remainingStr || "—"}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+
+                    {(isGPT || preflight.will_renew !== undefined || preflight.subscription_source) && (
+                      <>
+                        <div>
+                          <dt>自动续费</dt>
+                          <dd
+                            className={
+                              preflight.will_renew === undefined
+                                ? "is-muted"
+                                : preflight.will_renew
+                                  ? "is-tone-warn"
+                                  : "is-tone-ok"
+                            }
+                          >
+                            {preflight.will_renew === true
+                              ? "到期后自动续费"
+                              : preflight.will_renew === false
+                                ? "已关闭自动续费"
+                                : "上游未提供"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>订阅来源</dt>
+                          <dd className={!preflight.subscription_source ? "is-muted" : undefined}>
+                            {formatSubscriptionSource(preflight.subscription_source)}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+
+                    {(isGPT || lastPayTimeStr || preflight.last_payment_amount) && (
+                      <>
+                        <div>
+                          <dt>最近付款时间</dt>
+                          <dd className={!lastPayTimeStr ? "is-muted" : "is-mono"}>
+                            {lastPayTimeStr || "上游未提供"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>最近付款</dt>
+                          <dd className={!preflight.last_payment_amount ? "is-muted" : "is-mono"}>
+                            <span>{preflight.last_payment_amount || "上游未提供"}</span>
+                            {preflight.invoice_url && (
+                              <a
+                                href={preflight.invoice_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="insite-invoice-link"
+                              >
+                                账单
+                                <ExternalLink size={11} aria-hidden="true" />
+                              </a>
+                            )}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+
+                    {(isGPT || preflight.payment_method) && (
+                      <div>
+                        <dt>支付方式</dt>
+                        <dd className={!preflight.payment_method ? "is-muted" : "is-mono"}>
+                          {preflight.payment_method || "上游未提供"}
+                        </dd>
+                      </div>
+                    )}
+
+                    {isGPT && (
+                      <div>
+                        <dt>Plus 半价资格</dt>
+                        <dd
+                          className={
+                            preflight.plus_half_eligible === true
+                              ? "is-tone-ok"
+                              : preflight.plus_half_eligible === false
+                                ? "is-tone-danger"
+                                : "is-muted"
+                          }
+                        >
+                          {preflight.plus_half_note ||
+                            (preflight.plus_half_eligible === true
+                              ? "具备半价资格"
+                              : preflight.plus_half_eligible === false
+                                ? "该账号无半价资格"
+                                : "上游未给出结论")}
+                        </dd>
+                      </div>
+                    )}
+
+                    {grokPromoEntries.length > 0 && (
+                      <div className="is-span-2">
+                        <dt>首月优惠资格</dt>
+                        <dd>
+                          {grokPromoEntries
+                            .map(([k, p]) => {
+                              const disc = formatQuotePrice(p.amount_minor, p.currency);
+                              const orig = formatQuotePrice(p.list_amount_minor, p.currency);
+                              return p.eligible
+                                ? `${k}: 首月优惠${disc ? ` ${disc}` : ""}${orig && orig !== disc ? `（原价 ${orig}）` : ""}`
+                                : `${k}: 按标准价`;
+                            })
+                            .join(" · ")}
+                        </dd>
+                      </div>
+                    )}
+
+                    {preflight.payment_country && (
+                      <div className="is-span-2">
+                        <dt>结算地区 / 币种</dt>
+                        <dd className="is-mono">
+                          {preflight.payment_country}
+                          {preflight.payment_currency ? ` / ${preflight.payment_currency}` : ""}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  {blockingText && (
+                    <div className="insite-block-banner" role="alert">
+                      <AlertTriangle size={16} aria-hidden="true" />
+                      <span>{blockingText}</span>
+                    </div>
+                  )}
+
+                  {preflight.message && preflight.message !== blockingText && (
+                    <p className="insite-preflight-msg">{preflight.message}</p>
+                  )}
+
+                  {preflight.warnings?.length > 0 && (
+                    <ul className="insite-warning-list">
+                      {preflight.warnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+
+                {preflight.subscription_recovery_required && (
+                  <div className="insite-recovery-box">
+                    <strong>
+                      <AlertTriangle size={15} aria-hidden="true" /> 检测到宽限期原订阅
+                    </strong>
+                    <p>
+                      {preflight.recovery_message ||
+                        "该账号当前处于旧订阅宽限期，须先解除原订阅后才能绑定本次新会员。"}
+                    </p>
+                    <label className="insite-check-row">
+                      <input
+                        type="checkbox"
+                        checked={recoverChecked}
+                        disabled={!!busy}
+                        onChange={(e) => setRecoverChecked(e.target.checked)}
+                      />
+                      我已了解风险，确认解除该账号的宽限期原订阅
+                    </label>
+                    <div>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        disabled={!!busy || !recoverChecked}
+                        onClick={() => void handleRecoverSubscription()}
+                      >
+                        {busy === "recover" ? (
+                          <>
+                            <LoaderCircle size={15} className="spin" />
+                            正在解除原订阅…
+                          </>
+                        ) : (
+                          "确认解除原订阅"
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Step 4a: Final Authorization before submitting */}
           {!rec.succeeded && !rec.in_progress && step === 4 && (
@@ -978,10 +1443,10 @@ function RedemptionModal({
                         <dt>充值商品</dt>
                         <dd>{rec.product_name || guide.title}</dd>
                       </div>
-                      {(preflight?.account_email_masked || localCheck.email) && (
+                      {(preflight?.account_email || preflight?.account_email_masked || localCheck.email) && (
                         <div>
                           <dt>目标账号</dt>
-                          <dd>{preflight?.account_email_masked || localCheck.email}</dd>
+                          <dd>{preflight?.account_email || preflight?.account_email_masked || localCheck.email}</dd>
                         </div>
                       )}
                     </dl>

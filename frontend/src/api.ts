@@ -230,6 +230,28 @@ export interface RedeemPreviewResult {
   already_active: boolean;
 }
 
+export interface RedeemPromotionView {
+  kind: string;
+  eligible: boolean | null;
+  discount_percent?: number;
+  amount_minor?: number;
+  list_amount_minor?: number;
+  currency?: string;
+  amount_estimated?: boolean;
+  note?: string;
+}
+
+export interface RedeemQuoteView {
+  plan: string;
+  country?: string;
+  currency?: string;
+  amount_minor?: number;
+  amount_major?: number;
+  list_amount_minor?: number;
+  discounted?: boolean;
+  minor_unit_exponent: number;
+}
+
 export interface RedeemPreflightResult {
   preflight_token?: string;
   preflight_expires_at?: string;
@@ -237,9 +259,29 @@ export interface RedeemPreflightResult {
   supports_preflight: boolean;
   requires_preflight_token: boolean;
   eligible: boolean;
+  account_email?: string;
   account_email_masked: string;
   current_plan: string;
   subscription_status: string;
+  has_active_subscription?: boolean;
+  is_delinquent?: boolean;
+  plan_expires_at?: string;
+  will_renew?: boolean;
+  subscription_source?: string;
+  billing_period?: string;
+  billing_currency?: string;
+  last_payment_at?: string;
+  last_payment_amount?: string;
+  payment_method?: string;
+  invoice_url?: string;
+  payment_country?: string;
+  payment_currency?: string;
+  blocking_reason?: string;
+  quote_error?: string;
+  plus_half_eligible?: boolean | null;
+  plus_half_note?: string;
+  promotions?: Record<string, RedeemPromotionView>;
+  quotes?: Record<string, RedeemQuoteView>;
   subscription_recovery_required: boolean;
   recovery_message: string;
   warnings: string[];

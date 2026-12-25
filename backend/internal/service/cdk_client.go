@@ -82,9 +82,9 @@ func productPreflightMode(productType string) (supportsPreflight bool, requiresP
 	switch strings.ToLower(strings.TrimSpace(productType)) {
 	case "gpt", "x":
 		return true, true
-	case "claude", "grok":
+	case "claude", "grok", "opencode":
 		return true, false
-	case "gemini", "nous", "devin", "opencode":
+	case "gemini", "nous", "devin":
 		return false, false
 	default:
 		return true, true
@@ -197,6 +197,10 @@ func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 		return "目标账号处于订阅宽限期，请先确认解除原订阅后再充值"
 	case "INVALID_SESSION", "SESSION_EXPIRED", "INVALID_CREDENTIAL", "AUTH_FAILED", "UNAUTHORIZED":
 		return "账号凭据无效或已过期，请重新登录目标官网并获取最新凭据"
+	case "GEMINI_CREDENTIAL_INVALID":
+		return "Google 登录 Cookie 无效或已失效，请先在浏览器登录目标 Google 账号并使用插件重新复制"
+	case "GEMINI_PREFLIGHT_UNAVAILABLE":
+		return "Gemini 预检服务暂时不可用，请直接提交或稍后重试"
 	case "INSUFFICIENT_BALANCE", "NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CHANNEL_BUSY":
 		return "充值通道当前繁忙，请稍后重试或联系店主"
 	case "RATE_LIMITED", "TOO_MANY_REQUESTS":
@@ -284,6 +288,7 @@ type cdkEnvelope struct {
 	Error     string          `json:"error"`
 	ErrorCode string          `json:"error_code"`
 	Data      json.RawMessage `json:"data"`
+	Warnings  json.RawMessage `json:"warnings"`
 	// Extra top-level fields returned by self-hosted /result-by-code
 	CDKCode           string `json:"cdk_code"`
 	RedemptionToken   string `json:"redemption_token"`
@@ -449,20 +454,193 @@ func (c *cdkClient) Preview(ctx context.Context, deviceID, code string) (*cdkPre
 	return &out, nil
 }
 
+type cdkPromotionInfo struct {
+	Kind            string `json:"kind"`
+	Eligible        *bool  `json:"eligible"`
+	DiscountPercent int    `json:"discount_percent"`
+	AmountMinor     int64  `json:"amount_minor"`
+	ListAmountMinor int64  `json:"list_amount_minor"`
+	Currency        string `json:"currency"`
+	AmountEstimated bool   `json:"amount_estimated"`
+	Reason          string `json:"reason"`
+	Message         string `json:"message"`
+}
+
+type cdkPlanQuote struct {
+	Country              string  `json:"country"`
+	Currency             string  `json:"currency"`
+	Plan                 string  `json:"plan"`
+	AmountMinor          int64   `json:"amountMinor"`
+	AmountMinorSnake     int64   `json:"amount_minor"`
+	AmountMajor          float64 `json:"amountMajor"`
+	AmountMajorSnake     float64 `json:"amount_major"`
+	ListAmountMinor      int64   `json:"listAmountMinor"`
+	ListAmountMinorSnake int64   `json:"list_amount_minor"`
+	Discounted           bool    `json:"discounted"`
+	MinorUnitExponent    *int    `json:"minorUnitExponent"`
+	MinorUnitExpSnake    *int    `json:"minor_unit_exponent"`
+}
+
+type cdkPaymentMethodInfo struct {
+	Brand    string `json:"brand"`
+	CardType string `json:"card_brand"`
+	Last4    string `json:"last4"`
+	LastFour string `json:"last_four"`
+	ExpMonth int    `json:"exp_month"`
+	ExpYear  int    `json:"exp_year"`
+	Label    string `json:"label"`
+}
+
+type cdkSubscriptionSummary struct {
+	AccountID              string          `json:"account_id"`
+	PlanType               string          `json:"plan_type"`
+	Plan                   string          `json:"plan"`
+	SubscriptionPlan       string          `json:"subscription_plan"`
+	Status                 string          `json:"status"`
+	HasActiveSubscription  *bool           `json:"has_active_subscription"`
+	WillRenew              *bool           `json:"will_renew"`
+	AutoRenew              *bool           `json:"auto_renew"`
+	CancelAtPeriodEnd      *bool           `json:"cancel_at_period_end"`
+	ExpiresAtRaw           json.RawMessage `json:"expires_at"`
+	ActiveUntilRaw         json.RawMessage `json:"active_until"`
+	PeriodEndRaw           json.RawMessage `json:"period_end"`
+	CurrentPeriodEndRaw    json.RawMessage `json:"current_period_end"`
+	RenewsAtRaw            json.RawMessage `json:"renews_at"`
+	CancelsAtRaw           json.RawMessage `json:"cancels_at"`
+	BillingCurrency        string          `json:"billing_currency"`
+	BillingPeriod          string          `json:"billing_period"`
+	PurchaseOriginPlatform string          `json:"purchase_origin_platform"`
+	OriginPlatform         string          `json:"origin_platform"`
+	SubscriptionSource     string          `json:"subscription_source"`
+	Source                 string          `json:"source"`
+	Processor              string          `json:"processor"`
+	IsDelinquent           *bool           `json:"is_delinquent"`
+	LastPaymentAtRaw       json.RawMessage `json:"last_payment_at"`
+	LastPaymentAmountMinor int64           `json:"last_payment_amount_minor"`
+	LastPaymentCurrency    string          `json:"last_payment_currency"`
+	LastPaymentStatus      string          `json:"last_payment_status"`
+}
+
+type cdkBillingInvoice struct {
+	ID               string          `json:"id"`
+	Number           string          `json:"number"`
+	Status           string          `json:"status"`
+	Paid             bool            `json:"paid"`
+	Currency         string          `json:"currency"`
+	Total            int64           `json:"total"`
+	AmountPaid       int64           `json:"amount_paid"`
+	CreatedRaw       json.RawMessage `json:"created"`
+	Description      string          `json:"description"`
+	HostedInvoiceURL string          `json:"hosted_invoice_url"`
+	InvoicePDF       string          `json:"invoice_pdf"`
+}
+
+type cdkBillingCheckResp struct {
+	Summary    *cdkSubscriptionSummary `json:"summary"`
+	Invoices   []cdkBillingInvoice     `json:"invoices"`
+	InvoiceURL string                  `json:"invoice_url"`
+}
+
 type cdkPreflightResp struct {
-	PreflightToken               string          `json:"preflight_token"`
-	PreflightExpiresAtRaw        json.RawMessage `json:"preflight_expires_at"`
-	ExpiresAtRaw                 json.RawMessage `json:"expires_at"`
-	Eligible                     *bool           `json:"eligible"`
-	CanRedeem                    *bool           `json:"can_redeem"`
-	AccountEmail                 string          `json:"account_email"`
-	Email                        string          `json:"email"`
-	CurrentPlan                  string          `json:"current_plan"`
-	SubscriptionStatus           string          `json:"subscription_status"`
-	SubscriptionRecoveryRequired bool            `json:"subscription_recovery_required"`
-	RecoveryMessage              string          `json:"recovery_message"`
-	Warnings                     []string        `json:"warnings"`
-	Message                      string          `json:"message"`
+	PreflightToken               string                      `json:"preflight_token"`
+	PreflightTokenCamel          string                      `json:"preflightToken"`
+	PreflightExpiresAtRaw        json.RawMessage             `json:"preflight_expires_at"`
+	PreflightExpiresCamel        json.RawMessage             `json:"preflightExpiresAt"`
+	ExpiresAtRaw                 json.RawMessage             `json:"expires_at"`
+	Eligible                     *bool                       `json:"eligible"`
+	CanRedeem                    *bool                       `json:"can_redeem"`
+	CanRedeemCamel               *bool                       `json:"canRedeem"`
+	AccountEmail                 string                      `json:"account_email"`
+	AccountEmailCamel            string                      `json:"accountEmail"`
+	Email                        string                      `json:"email"`
+	CurrentPlan                  string                      `json:"current_plan"`
+	CurrentPlanCamel             string                      `json:"currentPlan"`
+	PlanType                     string                      `json:"plan_type"`
+	PlanTypeCamel                string                      `json:"planType"`
+	SubscriptionStatus           string                      `json:"subscription_status"`
+	SubscriptionStatusCamel      string                      `json:"subscriptionStatus"`
+	HasActiveSubscription        *bool                       `json:"has_active_subscription"`
+	WillRenew                    *bool                       `json:"will_renew"`
+	AutoRenew                    *bool                       `json:"auto_renew"`
+	CancelAtPeriodEnd            *bool                       `json:"cancel_at_period_end"`
+	ActiveUntilRaw               json.RawMessage             `json:"active_until"`
+	PeriodEndRaw                 json.RawMessage             `json:"period_end"`
+	CurrentPeriodEndRaw          json.RawMessage             `json:"current_period_end"`
+	PlanExpiresAtRaw             json.RawMessage             `json:"plan_expires_at"`
+	RenewsAtRaw                  json.RawMessage             `json:"renews_at"`
+	CancelsAtRaw                 json.RawMessage             `json:"cancels_at"`
+	PurchaseOriginPlatform       string                      `json:"purchase_origin_platform"`
+	SubscriptionSource           string                      `json:"subscription_source"`
+	IsDelinquent                 *bool                       `json:"is_delinquent"`
+	LastPaymentAtRaw             json.RawMessage             `json:"last_payment_at"`
+	LastPaymentAmountMinor       int64                       `json:"last_payment_amount_minor"`
+	LastPaymentCurrency          string                      `json:"last_payment_currency"`
+	LastPaymentStatus            string                      `json:"last_payment_status"`
+	PaymentMethod                *cdkPaymentMethodInfo       `json:"payment_method"`
+	PaymentMethodCamel           *cdkPaymentMethodInfo       `json:"paymentMethod"`
+	DefaultPaymentMethod         *cdkPaymentMethodInfo       `json:"default_payment_method"`
+	DefaultCard                  *cdkPaymentMethodInfo       `json:"default_card"`
+	PaymentMethodText            string                      `json:"payment_method_label"`
+	PaymentCountry               string                      `json:"payment_country"`
+	PaymentCurrency              string                      `json:"payment_currency"`
+	BlockingReason               string                      `json:"blocking_reason"`
+	BlockingReasonCamel          string                      `json:"blockingReason"`
+	QuoteError                   string                      `json:"quote_error"`
+	QuoteErrorCamel              string                      `json:"quoteError"`
+	Promotions                   map[string]cdkPromotionInfo `json:"promotions"`
+	Quotes                       map[string]cdkPlanQuote     `json:"quotes"`
+	Subscription                 *cdkSubscriptionSummary     `json:"subscription"`
+	SubscriptionInfo             *cdkSubscriptionSummary     `json:"subscription_info"`
+	SubscriptionRecoveryRequired bool                        `json:"subscription_recovery_required"`
+	RecoveryMessage              string                      `json:"recovery_message"`
+	WarningsRaw                  json.RawMessage             `json:"warnings"`
+	TopWarningsRaw               json.RawMessage             `json:"-"`
+	Message                      string                      `json:"message"`
+}
+
+func parseCDKWarnings(raws ...json.RawMessage) []string {
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	for _, raw := range raws {
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" || trimmed == "[]" {
+			continue
+		}
+		var arr []json.RawMessage
+		if json.Unmarshal(raw, &arr) != nil {
+			continue
+		}
+		for _, item := range arr {
+			var str string
+			if json.Unmarshal(item, &str) == nil {
+				add(sanitizeUpstreamMessage("", str, 200))
+				continue
+			}
+			var obj struct {
+				Code      string   `json:"code"`
+				Missing   []string `json:"missing"`
+				Message   string   `json:"message"`
+				MessageEN string   `json:"message_en"`
+			}
+			if json.Unmarshal(item, &obj) == nil {
+				if strings.EqualFold(obj.Code, "GPT_SESSION_INCOMPLETE") && len(obj.Missing) > 0 {
+					add(fmt.Sprintf("Session JSON 缺少建议字段（%s），建议重新完整复制 chatgpt.com/api/auth/session 页面的全部内容，否则可能影响付款成功率", strings.Join(obj.Missing, "、")))
+					continue
+				}
+				msg := firstNonEmpty(obj.Message, obj.MessageEN, obj.Code)
+				add(sanitizeUpstreamMessage(obj.Code, msg, 200))
+			}
+		}
+	}
+	return out
 }
 
 func (c *cdkClient) Preflight(ctx context.Context, deviceID, redemptionToken, session string) (*cdkPreflightResp, error) {
@@ -483,7 +661,76 @@ func (c *cdkClient) Preflight(ctx context.Context, deviceID, redemptionToken, se
 			return nil, errors.New("解析预检响应失败")
 		}
 	}
+	out.TopWarningsRaw = env.Warnings
 	return &out, nil
+}
+
+// BillingCheck queries the documented billing/subscription inspection endpoint for GPT accounts
+// (self_hosted: POST /api/v1/public/billing/check; zovocard: POST /openapi/v1/gpt-direct/subscription-check).
+func (c *cdkClient) BillingCheck(ctx context.Context, session string) (*cdkBillingCheckResp, error) {
+	if strings.TrimSpace(session) == "" {
+		return nil, nil
+	}
+	var (
+		path      string
+		useAPIKey bool
+		payload   map[string]string
+	)
+	if c.mode == "self_hosted" {
+		path = "/api/v1/public/billing/check"
+		payload = map[string]string{"session": session, "token_input": session}
+	} else if c.apiKey != "" {
+		path = "/openapi/v1/gpt-direct/subscription-check"
+		useAPIKey = true
+		payload = map[string]string{"session": session}
+	} else {
+		return nil, nil
+	}
+
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if useAPIKey && c.apiKey != "" {
+		req.Header.Set("X-API-Key", c.apiKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("billing check status %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+
+	// Check envelope code first (per §6.19a: HTTP 200 with code!=0 means failure).
+	var env cdkEnvelope
+	if json.Unmarshal(raw, &env) == nil {
+		if env.Code != 0 && env.Code != 200 {
+			return nil, fmt.Errorf("billing check code %d", env.Code)
+		}
+		if len(env.Data) > 0 && env.Data[0] == '{' {
+			var wrapped cdkBillingCheckResp
+			if json.Unmarshal(env.Data, &wrapped) == nil && (wrapped.Summary != nil || len(wrapped.Invoices) > 0) {
+				return &wrapped, nil
+			}
+		}
+	}
+	var top cdkBillingCheckResp
+	if json.Unmarshal(raw, &top) == nil && (top.Summary != nil || len(top.Invoices) > 0 || top.InvoiceURL != "") {
+		return &top, nil
+	}
+	return nil, nil
 }
 
 type cdkRecoverResp struct {

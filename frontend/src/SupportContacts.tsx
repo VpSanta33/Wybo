@@ -11,9 +11,15 @@ export const supportChannels = [
 
 export function ContactButton({ onClick }: { onClick: () => void }) {
   return (
-    <button className="header-support" type="button" aria-haspopup="dialog" onClick={onClick}>
-      <Headphones size={17} aria-hidden="true" />
-      联系客服
+    <button
+      className="header-support"
+      type="button"
+      aria-label="联系客服"
+      aria-haspopup="dialog"
+      onClick={onClick}
+    >
+      <Headphones size={16} aria-hidden="true" />
+      <span>联系客服</span>
     </button>
   );
 }

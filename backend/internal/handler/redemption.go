@@ -71,7 +71,7 @@ func (h *Handler) RedeemPreview(c *gin.Context) {
 
 // RedeemPreflight validates customer account credentials via upstream preflight without storing them.
 func (h *Handler) RedeemPreflight(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 96*1024)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 320*1024)
 	cardID, ok := parseCardIDParam(c)
 	if !ok {
 		response.Error(c, 400, "卡密编号无效")
@@ -124,7 +124,7 @@ func (h *Handler) RedeemRecoverSubscription(c *gin.Context) {
 
 // RedeemSubmit submits the recharge order idempotently.
 func (h *Handler) RedeemSubmit(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 96*1024)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 320*1024)
 	cardID, ok := parseCardIDParam(c)
 	if !ok {
 		response.Error(c, 400, "卡密编号无效")

@@ -644,3 +644,154 @@ func TestDirectRedeemRetryAndIdempotencySafety(t *testing.T) {
 		t.Fatalf("expected distinct client_request_id across new attempt: %+v", redeemReqs)
 	}
 }
+
+func TestDirectRedeemRichPreflightAndBillingEnrichment(t *testing.T) {
+	expires := time.Now().Add(29*24*time.Hour + 2*time.Hour).UTC().Truncate(time.Second)
+	paidAt := time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Second)
+	billingHits := 0
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/public/cdk/preview":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"redemption_token": "rtok_rich_1",
+					"expires_in":       900,
+					"plan":             "plus",
+					"product":          "gpt",
+				},
+			})
+		case "/api/v1/public/cdk/preflight":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"warnings": []map[string]interface{}{
+					{
+						"code":    "GPT_SESSION_INCOMPLETE",
+						"missing": []string{"statsigContext"},
+						"message": "missing statsigContext",
+					},
+				},
+				"data": map[string]interface{}{
+					"email":                "yngozze3588928@outlook.com",
+					"currentPlan":          "plus",
+					"preflight_token":      "pftok_rich_1",
+					"preflight_expires_at": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
+					"payment_country":      "PH",
+					"payment_currency":     "PHP",
+					"blocking_reason":      "帐号已有 Plus 或更高套餐，当前周期至 2027-01-23 03:59:28 并会自动续费，取消并到期前不能重复购买。",
+					"payment_method": map[string]interface{}{
+						"brand":     "visa",
+						"last4":     "6183",
+						"exp_month": 11,
+						"exp_year":  2031,
+					},
+					"promotions": map[string]interface{}{
+						"plus_half": map[string]interface{}{
+							"kind":     "half_price",
+							"eligible": false,
+						},
+					},
+					"quotes": map[string]interface{}{
+						"plus": map[string]interface{}{
+							"country":           "PH",
+							"currency":          "PHP",
+							"plan":              "plus",
+							"amountMinor":       98214,
+							"amountMajor":       982.14,
+							"minorUnitExponent": 2,
+						},
+					},
+				},
+			})
+		case "/api/v1/public/billing/check":
+			billingHits++
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"summary": map[string]interface{}{
+					"plan_type":                "plus",
+					"has_active_subscription":  true,
+					"will_renew":               true,
+					"expires_at":               expires.Format(time.RFC3339),
+					"purchase_origin_platform": "chatgpt_web",
+					"billing_currency":         "PHP",
+					"billing_period":           "monthly",
+					"is_delinquent":            false,
+				},
+				"invoices": []map[string]interface{}{
+					{
+						"id":                 "in_123",
+						"status":             "paid",
+						"paid":               true,
+						"currency":           "php",
+						"amount_paid":        98214,
+						"created":            paidAt.Unix(),
+						"hosted_invoice_url": "https://invoice.stripe.com/i/acct_1/test_123",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	})
+
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus 会员", "gpt", "CDK-RICH-1", 0)
+	ctx := context.Background()
+
+	if _, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	pf, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok","user":{"email":"yngozze3588928@outlook.com"}}`)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if billingHits != 1 {
+		t.Fatalf("expected billing check enrichment call = 1, got %d", billingHits)
+	}
+	if pf.Eligible {
+		t.Fatalf("expected eligible=false when blocking_reason is set")
+	}
+	if pf.CurrentPlan != "plus" || pf.AccountEmail != "yngozze3588928@outlook.com" {
+		t.Fatalf("unexpected plan/email: %+v", pf)
+	}
+	if pf.PlanExpiresAt == nil || !pf.PlanExpiresAt.Equal(expires) {
+		t.Fatalf("expected expires %v, got %v", expires, pf.PlanExpiresAt)
+	}
+	if pf.WillRenew == nil || !*pf.WillRenew {
+		t.Fatalf("expected will_renew=true, got %v", pf.WillRenew)
+	}
+	if pf.SubscriptionSource != "chatgpt_web" {
+		t.Fatalf("expected subscription_source=chatgpt_web, got %q", pf.SubscriptionSource)
+	}
+	if pf.PaymentMethod != "VISA **** 6183 · 卡片到期 11/2031" {
+		t.Fatalf("unexpected payment_method: %q", pf.PaymentMethod)
+	}
+	if pf.PlusHalfEligible == nil || *pf.PlusHalfEligible != false || pf.PlusHalfNote != "该账号无半价资格" {
+		t.Fatalf("unexpected plus half info: eligible=%v note=%q", pf.PlusHalfEligible, pf.PlusHalfNote)
+	}
+	if pf.LastPaymentAmount != "PHP 982.14" || pf.LastPaymentAt == nil || !pf.LastPaymentAt.Equal(paidAt) {
+		t.Fatalf("unexpected last payment: amount=%q at=%v", pf.LastPaymentAmount, pf.LastPaymentAt)
+	}
+	if pf.InvoiceURL != "https://invoice.stripe.com/i/acct_1/test_123" {
+		t.Fatalf("unexpected invoice_url: %q", pf.InvoiceURL)
+	}
+	if len(pf.Warnings) != 1 || !strings.Contains(pf.Warnings[0], "statsigContext") {
+		t.Fatalf("expected structured GPT_SESSION_INCOMPLETE warning, got %v", pf.Warnings)
+	}
+	// Ensure DB only persists masked email, never full email
+	var rec model.CardRedemption
+	if err := svc.db.Where("card_id = ?", card.ID).First(&rec).Error; err != nil {
+		t.Fatalf("load rec: %v", err)
+	}
+	if rec.AccountEmailMasked == "yngozze3588928@outlook.com" || !strings.Contains(rec.AccountEmailMasked, "*") {
+		t.Fatalf("expected masked email in DB, got %q", rec.AccountEmailMasked)
+	}
+}

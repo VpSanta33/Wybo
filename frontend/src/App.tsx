@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   Link,
   NavLink,
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  X,
 } from "lucide-react";
 import {
   api,
@@ -57,6 +59,7 @@ function App() {
   } | null>(null);
   const [info, setInfo] = useState<"help" | "terms" | "privacy" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [quickOrderOpen, setQuickOrderOpen] = useState(false);
   const [toast, setToast] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
@@ -127,6 +130,19 @@ function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         openQuickSearch();
+      } else if (
+        event.key === "/" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !(
+          document.activeElement instanceof HTMLInputElement ||
+          document.activeElement instanceof HTMLTextAreaElement ||
+          document.activeElement instanceof HTMLSelectElement
+        )
+      ) {
+        event.preventDefault();
+        openQuickSearch();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -149,6 +165,7 @@ function App() {
       catalog={catalog}
       searchOpen={searchOpen && location.pathname === "/"}
       onCloseSearch={() => setSearchOpen(false)}
+      onQuickOrder={() => setQuickOrderOpen(true)}
       onTerms={() => setInfo("terms")}
       onCopy={copy}
     />
@@ -165,7 +182,7 @@ function App() {
             <SiteBrand />
             <nav className="b-nav" aria-label="主导航">
               <NavLink to="/" end>
-                探索精选
+                精选商店
               </NavLink>
               <NavLink to="/orders">我的订单</NavLink>
               <NavLink to="/guide">购买指南</NavLink>
@@ -175,20 +192,27 @@ function App() {
                 type="button"
                 className="b-pill-icon"
                 onClick={openQuickSearch}
-                aria-label="搜索商品 (Command+K)"
+                aria-label="搜索商品 (/ 或 Command+K)"
               >
-                <Search size={15} aria-hidden="true" />
+                <Search size={14} aria-hidden="true" />
                 <span>搜索</span>
                 <span className="b-kbd" aria-hidden="true">
-                  ⌘K
+                  /
                 </span>
               </button>
               <ContactButton onClick={() => setInfo("help")} />
+              <button
+                type="button"
+                className="popo-nav-order-btn"
+                onClick={() => setQuickOrderOpen(true)}
+              >
+                查单直充
+              </button>
             </div>
           </div>
           <nav className="b-mobile-nav" aria-label="移动端主导航">
             <NavLink to="/" end>
-              探索精选
+              精选商店
             </NavLink>
             <NavLink to="/orders">我的订单</NavLink>
             <NavLink to="/guide">购买指南</NavLink>
@@ -253,6 +277,13 @@ function App() {
           </button>
         </div>
       </footer>
+
+      {quickOrderOpen && (
+        <QuickOrderModal
+          onCopy={copy}
+          onClose={() => setQuickOrderOpen(false)}
+        />
+      )}
 
       {info && (
         <Modal
@@ -781,6 +812,251 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
       </Link>
     </section>
   );
+}
+
+function QuickOrderModal({
+  onCopy,
+  onClose,
+}: {
+  onCopy: (value: string) => void;
+  onClose: () => void;
+}) {
+  const [orderNo, setOrderNo] = useState("");
+  const [contact, setContact] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [order, setOrder] = useState<ShopOrder | null>(null);
+  const [history] = useState(recentOrders);
+
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy && !cancelBusy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy, cancelBusy, onClose]);
+
+  async function lookup(event?: FormEvent, targetNo = orderNo) {
+    event?.preventDefault();
+    if (!targetNo.trim() || !contact.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await queryOrder(targetNo.trim(), contact.trim());
+      setOrder(next);
+      setOrderNo(next.order_no);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "查询失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancel() {
+    if (!order || !window.confirm("确认取消这笔待支付订单吗？")) return;
+    setCancelBusy(true);
+    setError("");
+    try {
+      await api(`/orders/${encodeURIComponent(order.order_no)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ contact: order.contact || contact }),
+      });
+      closeCashierWindow(order.order_no);
+      setOrder({ ...order, status: "closed" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "取消失败，请重试。");
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  const node = (
+    <div
+      className="popo-modal-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy && !cancelBusy) onClose();
+      }}
+    >
+      <div
+        className="popo-single-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="订单查询与站内直充"
+      >
+        <header className="popo-m-head">
+          <div>
+            <h3>{order ? "订单详情" : "查询我的订单"}</h3>
+            <p>
+              {order
+                ? `单号 ${order.order_no} · 随时可在弹窗内完成站内直充`
+                : "输入订单号与下单联系方式，免登录查看卡密或一键直充"}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="popo-m-close"
+            onClick={onClose}
+            disabled={busy || cancelBusy}
+            aria-label="关闭查单弹窗"
+          >
+            <X size={17} />
+          </button>
+        </header>
+
+        <div className="popo-m-body">
+          {!order ? (
+            <>
+              <form
+                id="quick-order-lookup-form"
+                className="popo-lookup-form"
+                onSubmit={(e) => void lookup(e)}
+              >
+                <div>
+                  <label className="popo-field-lbl" htmlFor="qo-number">
+                    订单号
+                  </label>
+                  <input
+                    id="qo-number"
+                    className="popo-m-input"
+                    value={orderNo}
+                    onChange={(e) => {
+                      setOrderNo(e.target.value);
+                      setError("");
+                    }}
+                    required
+                    maxLength={64}
+                    placeholder="输入购买时的订单号"
+                    autoComplete="off"
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="popo-field-lbl" htmlFor="qo-contact">
+                    下单时的联系方式
+                  </label>
+                  <input
+                    id="qo-contact"
+                    className="popo-m-input"
+                    value={contact}
+                    onChange={(e) => {
+                      setContact(e.target.value);
+                      setError("");
+                    }}
+                    required
+                    maxLength={128}
+                    placeholder="下单时填写的邮箱或联系方式"
+                    autoComplete="email"
+                  />
+                </div>
+                {error && <ErrorMessage>{error}</ErrorMessage>}
+              </form>
+
+              {history.length > 0 && (
+                <div className="orders-history-strip" style={{ marginTop: 4 }}>
+                  <span className="orders-history-label">
+                    <Clock3 size={13} aria-hidden="true" />
+                    最近：
+                  </span>
+                  <div className="orders-history-chips">
+                    {history.slice(0, 5).map((item) => (
+                      <button
+                        key={item.order_no}
+                        type="button"
+                        className={`orders-history-chip ${
+                          orderNo === item.order_no ? "is-active" : ""
+                        }`}
+                        onClick={() => {
+                          setOrderNo(item.order_no);
+                          setError("");
+                          document.getElementById("qo-contact")?.focus();
+                        }}
+                      >
+                        <strong>{item.name}</strong>
+                        <span>#{item.order_no.slice(-6)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <OrderResult
+              order={order}
+              onCopy={onCopy}
+              busy={busy}
+              cancelBusy={cancelBusy}
+              onRefresh={() => void lookup()}
+              onCancel={() => void cancel()}
+              onViewOrder={(number) => void lookup(undefined, number)}
+            />
+          )}
+        </div>
+
+        <footer className="popo-m-foot">
+          {!order ? (
+            <>
+              <Link
+                to="/orders"
+                className="popo-foot-link"
+                onClick={onClose}
+              >
+                打开完整订单页 ↗
+              </Link>
+              <button
+                type="submit"
+                form="quick-order-lookup-form"
+                className="popo-btn-primary"
+                disabled={busy}
+              >
+                {busy ? (
+                  <>
+                    <LoaderCircle size={15} className="spin" />
+                    查询中…
+                  </>
+                ) : (
+                  <>
+                    查询订单
+                    <ArrowRight size={15} />
+                  </>
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="popo-btn-stone"
+                onClick={() => {
+                  setOrder(null);
+                  setError("");
+                }}
+              >
+                查询其他订单
+              </button>
+              <button
+                type="button"
+                className="popo-btn-stone"
+                onClick={onClose}
+              >
+                关闭
+              </button>
+            </>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+
+  return typeof document !== "undefined"
+    ? createPortal(node, document.body)
+    : node;
 }
 
 export default App;

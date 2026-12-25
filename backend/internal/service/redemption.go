@@ -55,20 +55,62 @@ type RedeemPreviewResult struct {
 	AlreadyActive   bool               `json:"already_active"`
 }
 
+type RedeemPromotionView struct {
+	Kind            string `json:"kind"`
+	Eligible        *bool  `json:"eligible"`
+	DiscountPercent int    `json:"discount_percent,omitempty"`
+	AmountMinor     int64  `json:"amount_minor,omitempty"`
+	ListAmountMinor int64  `json:"list_amount_minor,omitempty"`
+	Currency        string `json:"currency,omitempty"`
+	AmountEstimated bool   `json:"amount_estimated,omitempty"`
+	Note            string `json:"note,omitempty"`
+}
+
+type RedeemQuoteView struct {
+	Plan              string  `json:"plan"`
+	Country           string  `json:"country,omitempty"`
+	Currency          string  `json:"currency,omitempty"`
+	AmountMinor       int64   `json:"amount_minor,omitempty"`
+	AmountMajor       float64 `json:"amount_major,omitempty"`
+	ListAmountMinor   int64   `json:"list_amount_minor,omitempty"`
+	Discounted        bool    `json:"discounted,omitempty"`
+	MinorUnitExponent int     `json:"minor_unit_exponent"`
+}
+
 type RedeemPreflightResult struct {
-	PreflightToken               string     `json:"preflight_token,omitempty"`
-	PreflightExpiresAt           *time.Time `json:"preflight_expires_at,omitempty"`
-	PreflightSkipped             bool       `json:"preflight_skipped"`
-	SupportsPreflight            bool       `json:"supports_preflight"`
-	RequiresPreflightToken       bool       `json:"requires_preflight_token"`
-	Eligible                     bool       `json:"eligible"`
-	AccountEmailMasked           string     `json:"account_email_masked"`
-	CurrentPlan                  string     `json:"current_plan"`
-	SubscriptionStatus           string     `json:"subscription_status"`
-	SubscriptionRecoveryRequired bool       `json:"subscription_recovery_required"`
-	RecoveryMessage              string     `json:"recovery_message"`
-	Warnings                     []string   `json:"warnings"`
-	Message                      string     `json:"message"`
+	PreflightToken               string                         `json:"preflight_token,omitempty"`
+	PreflightExpiresAt           *time.Time                     `json:"preflight_expires_at,omitempty"`
+	PreflightSkipped             bool                           `json:"preflight_skipped"`
+	SupportsPreflight            bool                           `json:"supports_preflight"`
+	RequiresPreflightToken       bool                           `json:"requires_preflight_token"`
+	Eligible                     bool                           `json:"eligible"`
+	AccountEmail                 string                         `json:"account_email,omitempty"`
+	AccountEmailMasked           string                         `json:"account_email_masked"`
+	CurrentPlan                  string                         `json:"current_plan"`
+	SubscriptionStatus           string                         `json:"subscription_status"`
+	HasActiveSubscription        *bool                          `json:"has_active_subscription,omitempty"`
+	IsDelinquent                 bool                           `json:"is_delinquent,omitempty"`
+	PlanExpiresAt                *time.Time                     `json:"plan_expires_at,omitempty"`
+	WillRenew                    *bool                          `json:"will_renew,omitempty"`
+	SubscriptionSource           string                         `json:"subscription_source,omitempty"`
+	BillingPeriod                string                         `json:"billing_period,omitempty"`
+	BillingCurrency              string                         `json:"billing_currency,omitempty"`
+	LastPaymentAt                *time.Time                     `json:"last_payment_at,omitempty"`
+	LastPaymentAmount            string                         `json:"last_payment_amount,omitempty"`
+	PaymentMethod                string                         `json:"payment_method,omitempty"`
+	InvoiceURL                   string                         `json:"invoice_url,omitempty"`
+	PaymentCountry               string                         `json:"payment_country,omitempty"`
+	PaymentCurrency              string                         `json:"payment_currency,omitempty"`
+	BlockingReason               string                         `json:"blocking_reason,omitempty"`
+	QuoteError                   string                         `json:"quote_error,omitempty"`
+	PlusHalfEligible             *bool                          `json:"plus_half_eligible,omitempty"`
+	PlusHalfNote                 string                         `json:"plus_half_note,omitempty"`
+	Promotions                   map[string]RedeemPromotionView `json:"promotions,omitempty"`
+	Quotes                       map[string]RedeemQuoteView     `json:"quotes,omitempty"`
+	SubscriptionRecoveryRequired bool                           `json:"subscription_recovery_required"`
+	RecoveryMessage              string                         `json:"recovery_message"`
+	Warnings                     []string                       `json:"warnings"`
+	Message                      string                         `json:"message"`
 }
 
 type RedeemRecoverResult struct {
@@ -370,27 +412,230 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 	}, nil
 }
 
+func formatCurrencyAmount(minor int64, currency string, exponent int) string {
+	if minor <= 0 {
+		return ""
+	}
+	cur := strings.ToUpper(strings.TrimSpace(currency))
+	if exponent < 0 {
+		switch cur {
+		case "JPY", "KRW", "CLP":
+			exponent = 0
+		default:
+			exponent = 2
+		}
+	}
+	div := 1.0
+	for i := 0; i < exponent; i++ {
+		div *= 10
+	}
+	val := float64(minor) / div
+	numStr := fmt.Sprintf("%.*f", exponent, val)
+	if cur == "" {
+		return numStr
+	}
+	return cur + " " + numStr
+}
+
+func formatPaymentMethod(pm *cdkPaymentMethodInfo, fallbackLabel string) string {
+	if pm != nil {
+		if label := strings.TrimSpace(pm.Label); label != "" {
+			return label
+		}
+		brand := strings.ToUpper(strings.TrimSpace(firstNonEmpty(pm.Brand, pm.CardType)))
+		last4 := strings.TrimSpace(firstNonEmpty(pm.Last4, pm.LastFour))
+		var parts []string
+		if brand != "" && last4 != "" {
+			parts = append(parts, fmt.Sprintf("%s **** %s", brand, last4))
+		} else if last4 != "" {
+			parts = append(parts, fmt.Sprintf("**** %s", last4))
+		} else if brand != "" {
+			parts = append(parts, brand)
+		}
+		if pm.ExpMonth > 0 && pm.ExpYear > 0 {
+			parts = append(parts, fmt.Sprintf("卡片到期 %02d/%d", pm.ExpMonth, pm.ExpYear))
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " · ")
+		}
+	}
+	return strings.TrimSpace(fallbackLabel)
+}
+
+func isTrustedInvoiceURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if !validHTTPURL(raw) {
+		return false
+	}
+	lower := strings.ToLower(raw)
+	for _, host := range []string{
+		"https://invoice.stripe.com/",
+		"https://pay.stripe.com/",
+		"https://billing.stripe.com/",
+		"https://chatgpt.com/",
+		"https://openai.com/",
+	} {
+		if strings.HasPrefix(lower, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstParsedTime(raws ...json.RawMessage) *time.Time {
+	for _, raw := range raws {
+		if t := parseFlexibleTime(raw); t != nil {
+			return t
+		}
+	}
+	return nil
+}
+
+func mergeSubscriptionSummary(out *RedeemPreflightResult, sub *cdkSubscriptionSummary) {
+	if sub == nil {
+		return
+	}
+	if out.CurrentPlan == "" {
+		out.CurrentPlan = firstNonEmpty(sub.PlanType, sub.Plan, sub.SubscriptionPlan)
+	}
+	if out.HasActiveSubscription == nil && sub.HasActiveSubscription != nil {
+		v := *sub.HasActiveSubscription
+		out.HasActiveSubscription = &v
+	}
+	if sub.IsDelinquent != nil && *sub.IsDelinquent {
+		out.IsDelinquent = true
+	}
+	if out.SubscriptionStatus == "" {
+		if sub.Status != "" {
+			out.SubscriptionStatus = sub.Status
+		} else if sub.HasActiveSubscription != nil {
+			if *sub.HasActiveSubscription {
+				if out.IsDelinquent {
+					out.SubscriptionStatus = "past_due"
+				} else {
+					out.SubscriptionStatus = "active"
+				}
+			} else {
+				out.SubscriptionStatus = "inactive"
+			}
+		}
+	}
+	if out.PlanExpiresAt == nil {
+		out.PlanExpiresAt = firstParsedTime(
+			sub.ExpiresAtRaw,
+			sub.ActiveUntilRaw,
+			sub.PeriodEndRaw,
+			sub.CurrentPeriodEndRaw,
+			sub.RenewsAtRaw,
+			sub.CancelsAtRaw,
+		)
+	}
+	if out.WillRenew == nil {
+		if sub.WillRenew != nil {
+			v := *sub.WillRenew
+			out.WillRenew = &v
+		} else if sub.AutoRenew != nil {
+			v := *sub.AutoRenew
+			out.WillRenew = &v
+		} else if sub.CancelAtPeriodEnd != nil {
+			v := !*sub.CancelAtPeriodEnd
+			out.WillRenew = &v
+		}
+	}
+	if out.SubscriptionSource == "" {
+		out.SubscriptionSource = firstNonEmpty(
+			sub.PurchaseOriginPlatform,
+			sub.OriginPlatform,
+			sub.SubscriptionSource,
+			sub.Source,
+		)
+	}
+	if out.BillingPeriod == "" {
+		out.BillingPeriod = strings.TrimSpace(sub.BillingPeriod)
+	}
+	if out.BillingCurrency == "" {
+		out.BillingCurrency = strings.ToUpper(strings.TrimSpace(sub.BillingCurrency))
+	}
+	if out.LastPaymentAt == nil {
+		out.LastPaymentAt = parseFlexibleTime(sub.LastPaymentAtRaw)
+	}
+	if out.LastPaymentAmount == "" && sub.LastPaymentAmountMinor > 0 {
+		out.LastPaymentAmount = formatCurrencyAmount(sub.LastPaymentAmountMinor, firstNonEmpty(sub.LastPaymentCurrency, sub.BillingCurrency), -1)
+	}
+}
+
+func mergeBillingCheck(out *RedeemPreflightResult, bc *cdkBillingCheckResp) {
+	if bc == nil {
+		return
+	}
+	mergeSubscriptionSummary(out, bc.Summary)
+	if out.InvoiceURL == "" && isTrustedInvoiceURL(bc.InvoiceURL) {
+		out.InvoiceURL = strings.TrimSpace(bc.InvoiceURL)
+	}
+	if len(bc.Invoices) > 0 {
+		var latest *cdkBillingInvoice
+		for i := range bc.Invoices {
+			inv := &bc.Invoices[i]
+			if inv.Paid || strings.EqualFold(inv.Status, "paid") {
+				latest = inv
+				break
+			}
+		}
+		if latest == nil {
+			latest = &bc.Invoices[0]
+		}
+		if out.LastPaymentAt == nil {
+			out.LastPaymentAt = parseFlexibleTime(latest.CreatedRaw)
+		}
+		if out.LastPaymentAmount == "" {
+			amt := latest.AmountPaid
+			if amt <= 0 {
+				amt = latest.Total
+			}
+			if amt > 0 {
+				out.LastPaymentAmount = formatCurrencyAmount(amt, latest.Currency, -1)
+			}
+		}
+		if out.InvoiceURL == "" {
+			if isTrustedInvoiceURL(latest.HostedInvoiceURL) {
+				out.InvoiceURL = strings.TrimSpace(latest.HostedInvoiceURL)
+			} else if isTrustedInvoiceURL(latest.InvoicePDF) {
+				out.InvoiceURL = strings.TrimSpace(latest.InvoicePDF)
+			}
+		}
+	}
+}
+
+func sanitizeOptionalText(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	return sanitizeUpstreamMessage("", raw, 200)
+}
+
 func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPreflightResult {
 	supports, reqToken := productPreflightMode(productType)
+	token := firstNonEmpty(pf.PreflightToken, pf.PreflightTokenCamel)
+	rawEmail := firstNonEmpty(pf.AccountEmail, pf.AccountEmailCamel, pf.Email)
+	currentPlan := firstNonEmpty(pf.CurrentPlan, pf.CurrentPlanCamel, pf.PlanType, pf.PlanTypeCamel)
+	subStatus := firstNonEmpty(pf.SubscriptionStatus, pf.SubscriptionStatusCamel)
+	blockingReason := sanitizeOptionalText(firstNonEmpty(pf.BlockingReason, pf.BlockingReasonCamel))
+	quoteError := sanitizeOptionalText(firstNonEmpty(pf.QuoteError, pf.QuoteErrorCamel))
+
 	eligible := true
 	if pf.Eligible != nil {
 		eligible = *pf.Eligible
 	} else if pf.CanRedeem != nil {
 		eligible = *pf.CanRedeem
+	} else if pf.CanRedeemCamel != nil {
+		eligible = *pf.CanRedeemCamel
 	}
-	if pf.SubscriptionRecoveryRequired {
+	if pf.SubscriptionRecoveryRequired || blockingReason != "" || quoteError != "" {
 		eligible = false
 	}
-	exp := parseFlexibleTime(pf.PreflightExpiresAtRaw)
-	if exp == nil {
-		exp = parseFlexibleTime(pf.ExpiresAtRaw)
-	}
-	warnings := make([]string, 0, len(pf.Warnings))
-	for _, w := range pf.Warnings {
-		if s := sanitizeUpstreamMessage("", w, 200); s != "" {
-			warnings = append(warnings, s)
-		}
-	}
+
+	exp := firstParsedTime(pf.PreflightExpiresAtRaw, pf.PreflightExpiresCamel, pf.ExpiresAtRaw)
+	warnings := parseCDKWarnings(pf.TopWarningsRaw, pf.WarningsRaw)
 	msg := ""
 	if pf.Message != "" {
 		msg = sanitizeUpstreamMessage("", pf.Message, 200)
@@ -399,26 +644,168 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 	if pf.RecoveryMessage != "" {
 		recoveryMsg = sanitizeUpstreamMessage("", pf.RecoveryMessage, 200)
 	}
-	return &RedeemPreflightResult{
-		PreflightToken:               pf.PreflightToken,
+
+	out := &RedeemPreflightResult{
+		PreflightToken:               token,
 		PreflightExpiresAt:           exp,
 		SupportsPreflight:            supports,
-		RequiresPreflightToken:       reqToken && pf.PreflightToken != "",
+		RequiresPreflightToken:       reqToken && token != "",
 		Eligible:                     eligible,
-		AccountEmailMasked:           maskEmail(firstNonEmpty(pf.AccountEmail, pf.Email)),
-		CurrentPlan:                  pf.CurrentPlan,
-		SubscriptionStatus:           pf.SubscriptionStatus,
+		AccountEmail:                 rawEmail,
+		AccountEmailMasked:           maskEmail(rawEmail),
+		CurrentPlan:                  currentPlan,
+		SubscriptionStatus:           subStatus,
+		PaymentCountry:               strings.ToUpper(strings.TrimSpace(pf.PaymentCountry)),
+		PaymentCurrency:              strings.ToUpper(strings.TrimSpace(pf.PaymentCurrency)),
+		BlockingReason:               blockingReason,
+		QuoteError:                   quoteError,
 		SubscriptionRecoveryRequired: pf.SubscriptionRecoveryRequired,
 		RecoveryMessage:              recoveryMsg,
 		Warnings:                     warnings,
 		Message:                      msg,
 	}
+
+	// Merge flat subscription fields on preflight response first.
+	if pf.HasActiveSubscription != nil {
+		v := *pf.HasActiveSubscription
+		out.HasActiveSubscription = &v
+	}
+	if pf.IsDelinquent != nil && *pf.IsDelinquent {
+		out.IsDelinquent = true
+	}
+	if pf.WillRenew != nil {
+		v := *pf.WillRenew
+		out.WillRenew = &v
+	} else if pf.AutoRenew != nil {
+		v := *pf.AutoRenew
+		out.WillRenew = &v
+	} else if pf.CancelAtPeriodEnd != nil {
+		v := !*pf.CancelAtPeriodEnd
+		out.WillRenew = &v
+	}
+	out.PlanExpiresAt = firstParsedTime(
+		pf.PlanExpiresAtRaw,
+		pf.ActiveUntilRaw,
+		pf.PeriodEndRaw,
+		pf.CurrentPeriodEndRaw,
+		pf.RenewsAtRaw,
+		pf.CancelsAtRaw,
+	)
+	out.SubscriptionSource = firstNonEmpty(pf.PurchaseOriginPlatform, pf.SubscriptionSource)
+	out.LastPaymentAt = parseFlexibleTime(pf.LastPaymentAtRaw)
+	if pf.LastPaymentAmountMinor > 0 {
+		out.LastPaymentAmount = formatCurrencyAmount(pf.LastPaymentAmountMinor, firstNonEmpty(pf.LastPaymentCurrency, pf.PaymentCurrency), -1)
+	}
+
+	// Merge nested subscription / subscription_info objects if provided by upstream.
+	mergeSubscriptionSummary(out, pf.Subscription)
+	mergeSubscriptionSummary(out, pf.SubscriptionInfo)
+
+	// Payment method formatting (VISA **** 6183 · 卡片到期 11/2031).
+	pm := pf.PaymentMethod
+	if pm == nil {
+		pm = pf.PaymentMethodCamel
+	}
+	if pm == nil {
+		pm = pf.DefaultPaymentMethod
+	}
+	if pm == nil {
+		pm = pf.DefaultCard
+	}
+	out.PaymentMethod = formatPaymentMethod(pm, pf.PaymentMethodText)
+
+	// Promotions (GPT Plus half-price / Grok first-month discount).
+	if len(pf.Promotions) > 0 {
+		out.Promotions = make(map[string]RedeemPromotionView, len(pf.Promotions))
+		for k, p := range pf.Promotions {
+			note := sanitizeOptionalText(firstNonEmpty(p.Message, p.Reason))
+			out.Promotions[k] = RedeemPromotionView{
+				Kind:            p.Kind,
+				Eligible:        p.Eligible,
+				DiscountPercent: p.DiscountPercent,
+				AmountMinor:     p.AmountMinor,
+				ListAmountMinor: p.ListAmountMinor,
+				Currency:        strings.ToUpper(strings.TrimSpace(p.Currency)),
+				AmountEstimated: p.AmountEstimated,
+				Note:            note,
+			}
+		}
+		if ph, ok := pf.Promotions["plus_half"]; ok {
+			out.PlusHalfEligible = ph.Eligible
+			if ph.Eligible != nil {
+				if *ph.Eligible {
+					if ph.DiscountPercent > 0 {
+						out.PlusHalfNote = fmt.Sprintf("具备半价资格（立享 %d%% 折扣）", ph.DiscountPercent)
+					} else {
+						out.PlusHalfNote = "具备 Plus 半价资格"
+					}
+				} else {
+					out.PlusHalfNote = firstNonEmpty(sanitizeOptionalText(firstNonEmpty(ph.Message, ph.Reason)), "该账号无半价资格")
+				}
+			} else {
+				out.PlusHalfNote = "上游未给出半价结论"
+			}
+		} else if pa, ok := pf.Promotions["plus_auto"]; ok {
+			out.PlusHalfEligible = pa.Eligible
+			if pa.Eligible != nil && *pa.Eligible {
+				out.PlusHalfNote = "可享 Plus 半价促销"
+			} else if pa.Eligible != nil {
+				out.PlusHalfNote = "无半价资格（将按标准 Plus 开通）"
+			}
+		}
+	}
+
+	// Live quotes map.
+	if len(pf.Quotes) > 0 {
+		out.Quotes = make(map[string]RedeemQuoteView, len(pf.Quotes))
+		for k, q := range pf.Quotes {
+			amtMinor := q.AmountMinor
+			if amtMinor == 0 {
+				amtMinor = q.AmountMinorSnake
+			}
+			amtMajor := q.AmountMajor
+			if amtMajor == 0 {
+				amtMajor = q.AmountMajorSnake
+			}
+			listMinor := q.ListAmountMinor
+			if listMinor == 0 {
+				listMinor = q.ListAmountMinorSnake
+			}
+			expUnit := 2
+			if q.MinorUnitExponent != nil {
+				expUnit = *q.MinorUnitExponent
+			} else if q.MinorUnitExpSnake != nil {
+				expUnit = *q.MinorUnitExpSnake
+			}
+			out.Quotes[k] = RedeemQuoteView{
+				Plan:              firstNonEmpty(q.Plan, k),
+				Country:           strings.ToUpper(strings.TrimSpace(q.Country)),
+				Currency:          strings.ToUpper(strings.TrimSpace(q.Currency)),
+				AmountMinor:       amtMinor,
+				AmountMajor:       amtMajor,
+				ListAmountMinor:   listMinor,
+				Discounted:        q.Discounted || (listMinor > 0 && amtMinor > 0 && listMinor > amtMinor),
+				MinorUnitExponent: expUnit,
+			}
+		}
+	}
+
+	// Derive sensible subscription status if only currentPlan was returned.
+	if out.SubscriptionStatus == "" && out.CurrentPlan != "" {
+		lp := strings.ToLower(strings.TrimSpace(out.CurrentPlan))
+		if lp == "free" || lp == "none" || lp == "inactive" {
+			out.SubscriptionStatus = "inactive"
+		} else {
+			out.SubscriptionStatus = "active"
+		}
+	}
+	return out
 }
 
 func (s *Service) RedeemPreflight(ctx context.Context, orderNo, contact string, cardID uint, session string) (*RedeemPreflightResult, error) {
 	session = strings.TrimSpace(session)
-	if session == "" || len(session) > 65536 {
-		return nil, errors.New("请填写有效的账号凭据")
+	if session == "" || len(session) > 262144 {
+		return nil, errors.New("请填写有效的账号凭据（大小不超过 256KB）")
 	}
 	order, _, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
 	if err != nil {
@@ -462,6 +849,18 @@ func (s *Service) RedeemPreflight(ctx context.Context, orderNo, contact string, 
 		return nil, err
 	}
 	out := formatPreflightResult(rec.ProductType, pf)
+
+	// Best-effort enrichment for GPT accounts using documented billing/subscription inspection endpoint
+	// so customer sees full expiry, auto-renew, subscription source, and latest payment details.
+	if rec.ProductType == "gpt" && (out.PlanExpiresAt == nil || out.WillRenew == nil || out.SubscriptionSource == "" || out.LastPaymentAt == nil) {
+		bctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		bc, berr := client.BillingCheck(bctx, session)
+		cancel()
+		if berr == nil && bc != nil {
+			mergeBillingCheck(out, bc)
+		}
+	}
+
 	if out.AccountEmailMasked != "" {
 		_ = s.db.Model(rec).Update("account_email_masked", out.AccountEmailMasked).Error
 	}
@@ -554,8 +953,8 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 			}
 			session = "" // GPT / X must NEVER re-send raw credential on /redeem
 		} else {
-			if session == "" || len(session) > 65536 {
-				return errors.New("请填写有效的账号凭据后再提交充值")
+			if session == "" || len(session) > 262144 {
+				return errors.New("请填写有效的账号凭据后再提交充值（大小不超过 256KB）")
 			}
 			preflightToken = "" // Claude / Grok / Gemini / Hermes / Devin / opencode send credential directly
 		}

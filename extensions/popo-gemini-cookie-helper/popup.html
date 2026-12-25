@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>泡泡铺 Gemini Cookie 助手</title>
+  <link rel="stylesheet" href="popup.css" />
+  <script type="module" src="popup.mjs"></script>
+</head>
+<body>
+  <header class="top">
+    <img class="brand-ico" src="icons/icon48.png" alt="泡泡铺" />
+    <div class="brand-copy">
+      <h1>Gemini Cookie 助手 <small id="version"></small></h1>
+      <p>泡泡铺 Popo · 核对 Google 账号并一键复制</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="account-card">
+      <div class="row-head">
+        <span class="lbl">当前 Google 账号</span>
+        <span id="badge" class="badge">读取中</span>
+      </div>
+      <p id="email" class="email">正在识别账号…</p>
+      <div class="row-meta">
+        <span id="meta">正在读取 Google Cookie</span>
+        <button id="refresh" type="button" class="link-btn">重新读取</button>
+      </div>
+    </section>
+
+    <p id="status-msg" class="status-msg" role="status" aria-live="polite">
+      正在读取当前浏览器的 Google 登录态…
+    </p>
+
+    <button id="grant" type="button" class="btn-stone" hidden>
+      授权读取 Google Cookie
+    </button>
+
+    <div class="actions">
+      <button id="open-account" type="button" class="btn-stone">
+        ① 打开 / 切换 Google 账号页 ↗
+      </button>
+      <button id="copy-cookie" type="button" class="btn-primary" disabled>
+        ② 一键复制 Gemini Cookie
+      </button>
+      <button id="export-json" type="button" class="btn-subtle" disabled>
+        导出 .json 文件（备用）
+      </button>
+    </div>
+
+    <p class="hint">
+      核对上方邮箱与待充值账号一致后，点击「一键复制 Gemini Cookie」，回到泡泡铺站内兑换弹窗粘贴提交即可。本插件仅在本地读取，不向任何第三方发送数据。
+    </p>
+  </main>
+</body>
+</html>

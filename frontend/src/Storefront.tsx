@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -103,10 +104,15 @@ function compactPlanName(name: string) {
 }
 
 function pickBestProduct(list: Product[]): Product | undefined {
+  const availablePriced = list.filter(
+    (p) => !pricePending(p) && (p.delivery_mode === "manual" || p.stock > 0),
+  );
+  if (availablePriced.length > 0) {
+    return availablePriced.reduce((best, cur) =>
+      cur.price_cents < best.price_cents ? cur : best,
+    );
+  }
   return (
-    list.find(
-      (p) => !pricePending(p) && (p.delivery_mode === "manual" || p.stock > 0),
-    ) ??
     list.find((p) => p.delivery_mode === "manual" || p.stock > 0) ??
     list[0]
   );
@@ -181,6 +187,7 @@ export default function Storefront({
   detail,
   searchOpen,
   onCloseSearch,
+  onQuickOrder,
   onTerms,
   onCopy,
 }: {
@@ -188,12 +195,15 @@ export default function Storefront({
   detail: boolean;
   searchOpen: boolean;
   onCloseSearch: () => void;
+  onQuickOrder: () => void;
   onTerms: () => void;
   onCopy: (value: string) => void;
 }) {
   const { site } = useSite();
   const navigate = useNavigate();
   const [filterCatId, setFilterCatId] = useState<number | "all">("all");
+  const [onlyInStock, setOnlyInStock] = useState(false);
+  const [deckIdx, setDeckIdx] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeCategoryId, setActiveCategoryId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -1005,9 +1015,11 @@ export default function Storefront({
                       style={{ color: aura.kickerColor }}
                     >
                       <PackageCheck size={14} aria-hidden="true" />
-                      {product.delivery_mode === "manual"
-                        ? "手工发货"
-                        : "自动发卡"}
+                      {product.direct_redeem
+                        ? "站内直充"
+                        : product.delivery_mode === "manual"
+                          ? "手工发货"
+                          : "自动发卡"}
                       {" · "}
                       {productTier(product.name)}
                     </span>
@@ -1103,41 +1115,251 @@ export default function Storefront({
     );
   }
 
-  // ============ HOMEPAGE BOUTIQUE SHOWCASE (/) ============
+  // ============ HOMEPAGE POPO SIGNATURE SHOWCASE (/) ============
   const showByCategory = filterCatId === "all" && categories.length >= 4;
-  const visibleProducts =
-    filterCatId === "all"
-      ? (catalog?.products ?? [])
-      : (productsByCategory.get(filterCatId) ?? []);
-  const bentoCategories = categories.slice(0, 3);
-  const showBento = categories.length >= 2 && !!catalog?.products.length;
+  const filteredCategories = useMemo(() => {
+    if (!onlyInStock) return categories;
+    return categories.filter((c) => {
+      const list = productsByCategory.get(c.id) ?? [];
+      const st = getCategoryStats(list);
+      return !st.allSoldOut && !st.allPending;
+    });
+  }, [categories, productsByCategory, onlyInStock]);
+
+  const visibleProducts = useMemo(() => {
+    const base =
+      filterCatId === "all"
+        ? (catalog?.products ?? [])
+        : (productsByCategory.get(filterCatId) ?? []);
+    if (!onlyInStock) return base;
+    return base.filter(
+      (p) => !pricePending(p) && (p.delivery_mode === "manual" || p.stock > 0),
+    );
+  }, [catalog, filterCatId, productsByCategory, onlyInStock]);
+
+  const deckEntries = useMemo(() => {
+    if (categories.length >= 2) {
+      const ranked = [...categories].sort((a, b) => {
+        const sa = getCategoryStats(productsByCategory.get(a.id) ?? []);
+        const sb = getCategoryStats(productsByCategory.get(b.id) ?? []);
+        const aAvail = !sa.allSoldOut && !sa.allPending ? 1 : 0;
+        const bAvail = !sb.allSoldOut && !sb.allPending ? 1 : 0;
+        if (aAvail !== bAvail) return bAvail - aAvail;
+        const aDirect = sa.best?.direct_redeem ? 1 : 0;
+        const bDirect = sb.best?.direct_redeem ? 1 : 0;
+        return bDirect - aDirect;
+      });
+      return ranked.slice(0, 3).map((cat, idx) => {
+        const list = productsByCategory.get(cat.id) ?? [];
+        const stats = getCategoryStats(list);
+        const best = stats.best;
+        const aura = brandAura(best?.name || cat.name, idx);
+        return {
+          key: `cat-${cat.id}`,
+          categoryId: cat.id,
+          productId: best?.id,
+          edition: `EDITION · 0${idx + 1}`,
+          title: list.length > 1 ? cat.name : best?.name || cat.name,
+          shortLabel: productBrand(best?.name || cat.name)?.name || cat.name,
+          subtitle:
+            best?.subtitle ||
+            best?.description?.split("\n")[0] ||
+            "官方渠道直发 · 订单随时可查",
+          priceCents: stats.minPrice,
+          allPending: stats.allPending,
+          multiTier: list.length > 1,
+          deliveryBadge: best?.direct_redeem
+            ? "站内直充"
+            : stats.hasManual && stats.totalStock === 0
+              ? "手工发货"
+              : "自动发卡",
+          brandName: best?.name || cat.name,
+          cover: best?.cover,
+          aura,
+        };
+      });
+    }
+    return (catalog?.products ?? []).slice(0, 3).map((p, idx) => {
+      const aura = brandAura(p.name, idx);
+      return {
+        key: `prod-${p.id}`,
+        categoryId: p.category_id,
+        productId: p.id,
+        edition: `EDITION · 0${idx + 1}`,
+        title: p.name,
+        shortLabel: productBrand(p.name)?.name || compactPlanName(p.name),
+        subtitle:
+          p.subtitle || p.description?.split("\n")[0] || "在线结算 · 安全直达",
+        priceCents: p.price_cents,
+        allPending: pricePending(p),
+        multiTier: false,
+        deliveryBadge: p.direct_redeem
+          ? "站内直充"
+          : p.delivery_mode === "manual"
+            ? "手工发货"
+            : "自动发卡",
+        brandName: p.name,
+        cover: p.cover,
+        aura,
+      };
+    });
+  }, [categories, productsByCategory, catalog]);
+
+  const safeDeckIdx = deckEntries.length
+    ? deckIdx % deckEntries.length
+    : 0;
 
   return (
-    <div className="container">
-      {/* Editorial Intro */}
-      <section className="b-intro" aria-labelledby="market-name">
-        <div className="b-intro-copy">
-          <div className="b-intro-eyebrow">
-            <span className="b-live-dot" aria-hidden="true" />
+    <div className="container popo-main">
+      {/* Signature Split Hero: Editorial Copy + Interactive Fanned Wallet Deck */}
+      <section className="popo-hero" aria-labelledby="market-name">
+        <div className="popo-hero-copy">
+          <div className="popo-hero-kicker">
+            <span className="popo-pulse-dot" aria-hidden="true" />
             <span>
               {paused
                 ? "店铺暂停营业 · 支持老订单查询"
-                : `${site.site_brand || "CURATED DIGITAL"} · 在线自动发卡`}
+                : `${site.site_brand || "POPO"} 数字精品 · 自动出卡 & 站内直充`}
             </span>
           </div>
-          <h1 id="market-name">{site.site_name}</h1>
-          {site.site_desc && <p className="b-intro-desc">{site.site_desc}</p>}
+          <h1 id="market-name">
+            {site.site_name}，
+            <br />
+            为创作点亮一格<em>好算力。</em>
+          </h1>
+          <p className="popo-hero-desc">
+            {site.site_desc ||
+              "精选 AI 会员直充与数字商品，付款自动发卡，支持弹窗内安全预检直充与免登录查单。"}
+          </p>
+          <div className="popo-hero-cta">
+            <button
+              type="button"
+              className="popo-btn-primary"
+              onClick={() =>
+                document
+                  .getElementById("store-catalog")
+                  ?.scrollIntoView({ behavior: "smooth" })
+              }
+            >
+              浏览全部套餐
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="popo-btn-stone"
+              onClick={onQuickOrder}
+            >
+              已有订单 · 查单直充
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="popo-hero-assurances">
+            <span>
+              <Zap size={13} aria-hidden="true" />
+              付款自动发卡
+            </span>
+            <span>
+              <ShieldCheck size={13} aria-hidden="true" />
+              凭据零落库
+            </span>
+            <span>
+              <PackageCheck size={13} aria-hidden="true" />
+              免登录凭邮箱查单
+            </span>
+          </div>
         </div>
-        <div className="b-intro-right">
-          <span className="b-intro-stat">
-            <PackageCheck size={15} aria-hidden="true" />
-            付款后自动发卡
-          </span>
-          <span className="b-intro-stat">
-            <ShieldCheck size={15} aria-hidden="true" />
-            免登录凭邮箱查单
-          </span>
-        </div>
+
+        {/* Interactive Fanned Optical Pass Deck */}
+        {deckEntries.length > 0 && (
+          <div className="popo-deck-stage" aria-label="主推通行证切换橱窗">
+            <div className="popo-deck-halo" aria-hidden="true" />
+            <div className="popo-wallet-stack">
+              {deckEntries.map((entry, idx) => {
+                const rel =
+                  (idx - safeDeckIdx + deckEntries.length) %
+                  deckEntries.length;
+                const brand = productBrand(entry.brandName);
+                const isFront = rel === 0;
+                return (
+                  <button
+                    type="button"
+                    key={entry.key}
+                    className={`popo-wallet-pass pos-${rel}`}
+                    style={{ background: entry.aura.passBg }}
+                    onClick={() => {
+                      if (isFront) {
+                        openDrawerFor(entry.categoryId, entry.productId);
+                      } else {
+                        setDeckIdx(idx);
+                      }
+                    }}
+                  >
+                    {brand && !entry.cover && (
+                      <img
+                        className="wp-watermark"
+                        src={brand.image}
+                        alt=""
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="wp-top">
+                      <span>{entry.edition}</span>
+                      <span className="wp-badge">{entry.deliveryBadge}</span>
+                    </div>
+                    <div className="wp-mid">
+                      <div className="wp-brand-row">
+                        <span className="wp-logo-badge">
+                          <BoutiqueEmblem
+                            name={entry.brandName}
+                            cover={entry.cover}
+                            size={22}
+                          />
+                        </span>
+                        <div className="wp-brand-copy">
+                          <strong>{entry.title}</strong>
+                          <small>{entry.subtitle}</small>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="wp-bot">
+                      <span className="wp-price">
+                        {entry.allPending
+                          ? "待定价"
+                          : `¥${money(entry.priceCents)}`}
+                        {!entry.allPending && entry.multiTier && (
+                          <small>起</small>
+                        )}
+                      </span>
+                      <span className="wp-go">
+                        {isFront ? "立即选购 →" : "切到正面"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {deckEntries.length > 1 && (
+              <div className="popo-deck-switcher" role="group" aria-label="切换正面展示卡">
+                {deckEntries.map((entry, idx) => {
+                  const brand = productBrand(entry.brandName);
+                  return (
+                    <button
+                      type="button"
+                      key={entry.key}
+                      className={`popo-deck-dot ${idx === safeDeckIdx ? "is-active" : ""}`}
+                      onClick={() => setDeckIdx(idx)}
+                    >
+                      {brand && (
+                        <img src={brand.image} alt="" aria-hidden="true" />
+                      )}
+                      <span>{entry.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {catalog?.notice && (
@@ -1176,177 +1398,35 @@ export default function Storefront({
         </section>
       ) : (
         <>
-          {/* App Store "Today" Featured Bento */}
-          {showBento && (
-            <section
-              className={`b-bento ${bentoCategories.length === 2 ? "is-two" : ""}`}
-              aria-label="精选主推"
-            >
-              {(() => {
-                const mainCat = bentoCategories[0];
-                const mainList = productsByCategory.get(mainCat.id) ?? [];
-                const stats = getCategoryStats(mainList);
-                const mainProd = stats.best;
-                const aura = brandAura(mainCat.name, 0);
-                return (
-                  <button
-                    type="button"
-                    className="b-bento-main"
-                    style={{ background: aura.coverBg }}
-                    onClick={() => openDrawerFor(mainCat.id, mainProd?.id)}
-                  >
-                    <div className="b-hero-art" aria-hidden="true">
-                      <span
-                        className="b-ring"
-                        style={{ width: 168, height: 168 }}
-                      />
-                      <span
-                        className="b-ring"
-                        style={{ width: 232, height: 232, opacity: 0.6 }}
-                      />
-                      <div className="b-hero-medallion">
-                        <BoutiqueEmblem
-                          name={mainProd?.name || mainCat.name}
-                          cover={mainProd?.cover}
-                          size={56}
-                        />
-                      </div>
-                    </div>
-                    <div className="b-hero-top">
-                      <span
-                        className="b-glass-kicker"
-                        style={{ color: aura.kickerColor }}
-                      >
-                        <Sparkles size={13} aria-hidden="true" />
-                        {stats.totalPaid > 0
-                          ? `今日主推 · ${stats.totalPaid.toLocaleString()} 笔已交付`
-                          : `今日主推 · ${stats.hasManual && stats.totalStock === 0 ? "手工精充" : "自动发卡"}`}
-                      </span>
-                      <h2>
-                        {mainList.length > 1
-                          ? `${mainCat.name} 精选系列`
-                          : mainProd?.name || mainCat.name}
-                      </h2>
-                      <p>
-                        {mainProd?.subtitle ||
-                          mainProd?.description ||
-                          "点击挑选套餐档位，付款后自动发卡并附清晰兑换指引。"}
-                      </p>
-                    </div>
-                    <div className="b-hero-foot">
-                      <span className="b-btn-dark">
-                        {mainList.length > 1 ? "挑选档位" : "立即选购"}
-                        <ArrowRight size={15} aria-hidden="true" />
-                      </span>
-                      <span className="b-hero-price">
-                        {stats.allPending
-                          ? "即将上架"
-                          : `¥${money(stats.minPrice)}`}
-                        {!stats.allPending && (
-                          <small>
-                            {mainList.length > 1
-                              ? `起 · ${mainList.length} 个规格`
-                              : stats.allSoldOut
-                                ? "暂时售罄"
-                                : "现货直发"}
-                          </small>
-                        )}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })()}
-
-              <div
-                className={`b-bento-side ${bentoCategories.length === 2 ? "is-single" : ""}`}
-              >
-                {bentoCategories.slice(1).map((cat, idx) => {
-                  const list = productsByCategory.get(cat.id) ?? [];
-                  const stats = getCategoryStats(list);
-                  const best = stats.best;
-                  const aura = brandAura(cat.name, idx + 1);
-                  return (
-                    <button
-                      type="button"
-                      key={cat.id}
-                      className="b-side-card"
-                      style={{ background: aura.coverBg }}
-                      onClick={() => openDrawerFor(cat.id, best?.id)}
-                    >
-                      <div className="b-side-copy">
-                        <span
-                          className="b-side-kicker"
-                          style={{ color: aura.kickerColor }}
-                        >
-                          {aura.maker}
-                          {stats.totalPaid > 0
-                            ? ` · ${stats.totalPaid} 笔付款`
-                            : " · 精选推荐"}
-                        </span>
-                        <h3>
-                          {list.length > 1
-                            ? `${cat.name} 系列`
-                            : best?.name || cat.name}
-                        </h3>
-                        <p>
-                          {best?.subtitle ||
-                            best?.description ||
-                            "在线结算，安全直达。"}
-                        </p>
-                        <span className="b-side-price">
-                          {stats.allPending
-                            ? "待定价"
-                            : `¥${money(stats.minPrice)}${list.length > 1 ? " 起" : ""}`}
-                          <ArrowRight size={14} aria-hidden="true" />
-                        </span>
-                      </div>
-                      <div className="b-side-orb" aria-hidden="true">
-                        <BoutiqueEmblem
-                          name={best?.name || cat.name}
-                          cover={best?.cover}
-                          size={34}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Filter Bar */}
+          {/* Filter Bar with Category Pills & iOS Stock Toggle */}
           <section
             id="store-catalog"
-            className="b-section-bar"
+            className="popo-catalog-bar"
             aria-label="商品分类筛选"
           >
-            <h2>
-              {filterCatId === "all"
-                ? "全部精选"
-                : categories.find((c) => c.id === filterCatId)?.name ||
-                  "全部精选"}
-            </h2>
-            {categories.length > 1 && (
-              <div
-                className="b-filter-pills"
-                role="tablist"
-                aria-label="按品牌筛选商品"
+            <div
+              className="popo-cat-pills"
+              role="tablist"
+              aria-label="按品牌筛选商品"
+            >
+              <button
+                type="button"
+                id="filter-tab-all"
+                role="tab"
+                aria-selected={filterCatId === "all"}
+                tabIndex={filterCatId === "all" ? 0 : -1}
+                className={`popo-cat-pill ${filterCatId === "all" ? "is-active" : ""}`}
+                onClick={() => setFilterCatId("all")}
+                onKeyDown={(e) => filterKey(e, 0)}
               >
-                <button
-                  type="button"
-                  id="filter-tab-all"
-                  role="tab"
-                  aria-selected={filterCatId === "all"}
-                  tabIndex={filterCatId === "all" ? 0 : -1}
-                  className={`b-filter-pill ${filterCatId === "all" ? "is-active" : ""}`}
-                  onClick={() => setFilterCatId("all")}
-                  onKeyDown={(e) => filterKey(e, 0)}
-                >
-                  全部商品
-                </button>
-                {categories.map((cat, idx) => {
+                <span>全部商品</span>
+                <small>{catalog.products.length}</small>
+              </button>
+              {categories.length > 1 &&
+                categories.map((cat, idx) => {
                   const brand = productBrand(cat.name);
                   const active = filterCatId === cat.id;
+                  const count = (productsByCategory.get(cat.id) ?? []).length;
                   return (
                     <button
                       type="button"
@@ -1355,7 +1435,7 @@ export default function Storefront({
                       role="tab"
                       aria-selected={active}
                       tabIndex={active ? 0 : -1}
-                      className={`b-filter-pill ${active ? "is-active" : ""}`}
+                      className={`popo-cat-pill ${active ? "is-active" : ""}`}
                       onClick={() => setFilterCatId(cat.id)}
                       onKeyDown={(e) => filterKey(e, idx + 1)}
                     >
@@ -1372,32 +1452,58 @@ export default function Storefront({
                         />
                       )}
                       <span>{cat.name}</span>
+                      <small>{count}</small>
                     </button>
                   );
                 })}
-              </div>
-            )}
+            </div>
+
+            <label className="popo-stock-switch">
+              <input
+                type="checkbox"
+                checked={onlyInStock}
+                onChange={(e) => setOnlyInStock(e.target.checked)}
+              />
+              <span className="popo-sw-track" aria-hidden="true" />
+              <span>仅看有货</span>
+            </label>
           </section>
 
-          {/* Boutique Visual Cover Grid */}
-          <section className="b-grid" aria-label="商品橱窗">
-            {showByCategory
-              ? categories.map((cat, index) => {
+          {/* Signature Foil-Ticket Product Grid */}
+          <section className="popo-pass-grid" aria-label="商品橱窗">
+            {showByCategory ? (
+              filteredCategories.length > 0 ? (
+                filteredCategories.map((cat, index) => {
                   const list = productsByCategory.get(cat.id) ?? [];
                   const stats = getCategoryStats(list);
                   const best = stats.best;
-                  const aura = brandAura(cat.name, index);
-                  const chipRight = stats.allPending
+                  const aura = brandAura(best?.name || cat.name, index);
+                  const hasDirect = list.some((p) => p.direct_redeem);
+                  const modeLabel = stats.allSoldOut
+                    ? "补货中"
+                    : hasDirect
+                      ? "站内直充"
+                      : best?.badge ||
+                        (stats.hasManual && stats.totalStock === 0
+                          ? "手工发货"
+                          : "自动发卡");
+                  const stockText = stats.allPending
                     ? "即将上架"
                     : stats.allSoldOut
                       ? "暂时售罄"
                       : stats.hasManual && stats.totalStock === 0
-                        ? "手工精充"
-                        : `库存 ${stats.totalStock}`;
+                        ? "人工排期处理"
+                        : `● 现货 ${stats.totalStock} 份`;
                   return (
                     <article
                       key={cat.id}
-                      className="b-card"
+                      className={`popo-ticket-card ${stats.allSoldOut ? "is-out" : ""}`}
+                      style={
+                        {
+                          "--t-accent": aura.kickerColor,
+                          "--t-wash": aura.washBg,
+                        } as React.CSSProperties
+                      }
                       onClick={() => openDrawerFor(cat.id, best?.id)}
                       role="button"
                       tabIndex={0}
@@ -1408,217 +1514,208 @@ export default function Storefront({
                         }
                       }}
                     >
-                      <div
-                        className="b-card-cover"
-                        style={{ background: aura.coverBg }}
-                      >
-                        {best?.cover ? (
-                          <img
-                            className="b-cover-photo"
-                            src={best.cover}
-                            alt=""
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <>
-                            <span
-                              className="b-cover-ring outer"
-                              aria-hidden="true"
-                            />
-                            <span className="b-cover-ring" aria-hidden="true" />
-                            <div className="b-cover-medallion">
-                              <BoutiqueEmblem
-                                name={best?.name || cat.name}
-                                size={40}
-                              />
-                            </div>
-                          </>
-                        )}
-                        <div className="b-cover-top">
-                          <span
-                            className={`b-cover-chip ${stats.allSoldOut ? "is-soldout" : ""}`}
-                          >
-                            {stats.allSoldOut
-                              ? "补货中"
-                              : best?.badge ||
-                                (stats.hasManual && stats.totalStock === 0
-                                  ? "手工发货"
-                                  : "自动发卡")}
+                      <div className="popo-ticket-head">
+                        <div className="popo-ticket-meta">
+                          <span>
+                            {aura.maker} · {String(index + 1).padStart(2, "0")}
                           </span>
-                          <span className="b-cover-chip is-mono">
-                            {chipRight}
-                          </span>
+                          <span className="popo-ticket-mode">{modeLabel}</span>
                         </div>
-                      </div>
-                      <div className="b-card-body">
-                        <div className="b-card-maker-row">
-                          <span className="b-card-maker">{aura.maker}</span>
+                        <div className="popo-ticket-title-row">
+                          <span className="popo-ticket-monogram">
+                            <BoutiqueEmblem
+                              name={best?.name || cat.name}
+                              cover={best?.cover}
+                              size={26}
+                            />
+                          </span>
+                          <div className="popo-ticket-title-copy">
+                            <h3>
+                              {list.length > 1
+                                ? cat.name
+                                : best?.name || cat.name}
+                            </h3>
+                            <small>
+                              {list.length > 1
+                                ? `${list.length} 个档位可选`
+                                : best
+                                  ? productTier(best.name)
+                                  : "数字商品"}
+                            </small>
+                          </div>
                           {best && (
                             <Link
                               to={`/p/${best.id}`}
-                              className="b-card-permalink"
+                              className="popo-ticket-permalink"
                               onClick={(e) => e.stopPropagation()}
                               title="打开商品独立详情页"
+                              aria-label={`打开 ${best.name} 详情页`}
                             >
-                              详情
-                              <ArrowUpRight size={13} aria-hidden="true" />
+                              <ArrowUpRight size={14} aria-hidden="true" />
                             </Link>
                           )}
                         </div>
-                        <h3 className="b-card-title">
-                          {list.length > 1
-                            ? cat.name
-                            : best?.name || cat.name}
-                        </h3>
-                        <p className="b-card-desc">
+                      </div>
+                      <div className="popo-ticket-body">
+                        <p className="popo-ticket-desc">
                           {best?.subtitle ||
                             best?.description ||
                             "支持在线结算与免登录订单查询。"}
                         </p>
-                        <div className="b-card-foot">
-                          <div className="b-card-price">
+                        {best && best.tags.length > 0 && (
+                          <div className="popo-spec-tags">
+                            {best.tags.slice(0, 3).map((t) => (
+                              <span className="popo-spec-tag" key={t}>
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="popo-ticket-foot">
+                          <div className="popo-t-price">
                             <strong>
-                              {stats.allPending ? (
-                                "待定价"
-                              ) : (
-                                <>
-                                  <small>¥</small>
-                                  {money(stats.minPrice)}
-                                </>
+                              {stats.allPending
+                                ? "待定价"
+                                : `¥${money(stats.minPrice)}`}
+                              {!stats.allPending && list.length > 1 && (
+                                <span>起</span>
                               )}
                             </strong>
-                            <span>
-                              {list.length > 1
-                                ? `${list.length} 个档位可选`
-                                : stats.totalPaid > 0
-                                  ? `${stats.totalPaid} 笔已付款`
-                                  : "即时直发"}
-                            </span>
+                            <small
+                              className={
+                                stats.allSoldOut || stats.allPending
+                                  ? "is-out"
+                                  : ""
+                              }
+                            >
+                              {stockText}
+                            </small>
                           </div>
-                          <span className="b-card-cta">
+                          <span className="popo-ticket-btn">
                             {stats.allSoldOut ? "查看详情" : "选购"}
-                            <ArrowRight size={14} aria-hidden="true" />
+                            <ArrowRight size={13} aria-hidden="true" />
                           </span>
                         </div>
                       </div>
                     </article>
                   );
                 })
-              : visibleProducts.map((p, index) => {
-                  const isPend = pricePending(p);
-                  const isOut =
-                    !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
-                  const aura = brandAura(p.name, index);
-                  const chipRight = isPend
-                    ? "即将上架"
-                    : isOut
-                      ? "暂时售罄"
-                      : p.delivery_mode === "manual"
-                        ? "手工发货"
-                        : `库存 ${p.stock}`;
-                  return (
-                    <article
-                      key={p.id}
-                      className="b-card"
-                      onClick={() => openDrawerFor(p.category_id, p.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          openDrawerFor(p.category_id, p.id);
-                        }
-                      }}
-                    >
-                      <div
-                        className="b-card-cover"
-                        style={{ background: aura.coverBg }}
-                      >
-                        {p.cover ? (
-                          <img
-                            className="b-cover-photo"
-                            src={p.cover}
-                            alt=""
-                            aria-hidden="true"
+              ) : (
+                <div className="popo-empty-filter">
+                  当前筛选下暂无现货商品，关闭「仅看有货」可查看全部商品。
+                </div>
+              )
+            ) : visibleProducts.length > 0 ? (
+              visibleProducts.map((p, index) => {
+                const isPend = pricePending(p);
+                const isOut =
+                  !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
+                const aura = brandAura(p.name, index);
+                const modeLabel = isOut
+                  ? "补货中"
+                  : p.direct_redeem
+                    ? "站内直充"
+                    : p.badge ||
+                      (p.delivery_mode === "manual" ? "手工发货" : "自动发卡");
+                const stockText = isPend
+                  ? "即将上架"
+                  : isOut
+                    ? "暂时售罄"
+                    : p.delivery_mode === "manual"
+                      ? "人工排期处理"
+                      : `● 现货 ${p.stock} 份`;
+                return (
+                  <article
+                    key={p.id}
+                    className={`popo-ticket-card ${isOut ? "is-out" : ""}`}
+                    style={
+                      {
+                        "--t-accent": aura.kickerColor,
+                        "--t-wash": aura.washBg,
+                      } as React.CSSProperties
+                    }
+                    onClick={() => openDrawerFor(p.category_id, p.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openDrawerFor(p.category_id, p.id);
+                      }
+                    }}
+                  >
+                    <div className="popo-ticket-head">
+                      <div className="popo-ticket-meta">
+                        <span>
+                          {aura.maker} · {productTier(p.name)}
+                        </span>
+                        <span className="popo-ticket-mode">{modeLabel}</span>
+                      </div>
+                      <div className="popo-ticket-title-row">
+                        <span className="popo-ticket-monogram">
+                          <BoutiqueEmblem
+                            name={p.name}
+                            cover={p.cover}
+                            size={26}
                           />
-                        ) : (
-                          <>
-                            <span
-                              className="b-cover-ring outer"
-                              aria-hidden="true"
-                            />
-                            <span className="b-cover-ring" aria-hidden="true" />
-                            <div className="b-cover-medallion">
-                              <BoutiqueEmblem name={p.name} size={40} />
-                            </div>
-                          </>
-                        )}
-                        <div className="b-cover-top">
-                          <span
-                            className={`b-cover-chip ${isOut ? "is-soldout" : ""}`}
-                          >
-                            {isOut
-                              ? "补货中"
-                              : p.badge ||
-                                (p.delivery_mode === "manual"
-                                  ? "手工发货"
-                                  : "自动发卡")}
-                          </span>
-                          <span className="b-cover-chip is-mono">
-                            {chipRight}
-                          </span>
+                        </span>
+                        <div className="popo-ticket-title-copy">
+                          <h3>{p.name}</h3>
+                          <small>
+                            {p.paid_order_count
+                              ? `${p.paid_order_count} 笔已交付`
+                              : p.direct_redeem
+                                ? "支持站内一键直充"
+                                : "即时发货"}
+                          </small>
                         </div>
+                        <Link
+                          to={`/p/${p.id}`}
+                          className="popo-ticket-permalink"
+                          onClick={(e) => e.stopPropagation()}
+                          title="打开商品独立详情页"
+                          aria-label={`打开 ${p.name} 详情页`}
+                        >
+                          <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
                       </div>
-                      <div className="b-card-body">
-                        <div className="b-card-maker-row">
-                          <span className="b-card-maker">
-                            {aura.maker} · {productTier(p.name)}
-                          </span>
-                          <Link
-                            to={`/p/${p.id}`}
-                            className="b-card-permalink"
-                            onClick={(e) => e.stopPropagation()}
-                            title="打开商品独立详情页"
-                          >
-                            详情
-                            <ArrowUpRight size={13} aria-hidden="true" />
-                          </Link>
-                        </div>
-                        <h3 className="b-card-title">{p.name}</h3>
-                        <p className="b-card-desc">
-                          {p.subtitle ||
-                            p.description ||
-                            "在线结算，安全直达。"}
-                        </p>
-                        <div className="b-card-foot">
-                          <div className="b-card-price">
-                            <strong>
-                              {isPend ? (
-                                "待定价"
-                              ) : (
-                                <>
-                                  <small>¥</small>
-                                  {money(p.price_cents)}
-                                </>
-                              )}
-                            </strong>
-                            <span>
-                              {p.paid_order_count
-                                ? `${p.paid_order_count} 笔已付款`
-                                : p.delivery_mode === "manual"
-                                  ? "人工排期处理"
-                                  : "即时发卡"}
+                    </div>
+                    <div className="popo-ticket-body">
+                      <p className="popo-ticket-desc">
+                        {p.subtitle || p.description || "在线结算，安全直达。"}
+                      </p>
+                      {p.tags.length > 0 && (
+                        <div className="popo-spec-tags">
+                          {p.tags.slice(0, 3).map((t) => (
+                            <span className="popo-spec-tag" key={t}>
+                              {t}
                             </span>
-                          </div>
-                          <span className="b-card-cta">
-                            {isOut || isPend ? "查看" : "选购"}
-                            <ArrowRight size={14} aria-hidden="true" />
-                          </span>
+                          ))}
                         </div>
+                      )}
+                      <div className="popo-ticket-foot">
+                        <div className="popo-t-price">
+                          <strong>
+                            {isPend ? "待定价" : `¥${money(p.price_cents)}`}
+                          </strong>
+                          <small className={isOut || isPend ? "is-out" : ""}>
+                            {stockText}
+                          </small>
+                        </div>
+                        <span className="popo-ticket-btn">
+                          {isOut || isPend ? "查看" : "选购"}
+                          <ArrowRight size={13} aria-hidden="true" />
+                        </span>
                       </div>
-                    </article>
-                  );
-                })}
+                    </div>
+                  </article>
+                );
+              })
+            ) : (
+              <div className="popo-empty-filter">
+                当前筛选下暂无现货商品，关闭「仅看有货」可查看全部商品。
+              </div>
+            )}
           </section>
 
           {/* Homepage SEO Topic Guides Strip (live mode) */}
@@ -1652,131 +1749,198 @@ export default function Storefront({
         </>
       )}
 
-      {/* ============ SILKY SLIDE-OVER CHECKOUT DRAWER ============ */}
-      {drawerOpen && product && (
-        <>
-          <div
-            className="b-drawer-backdrop"
-            onClick={closeDrawer}
-            aria-hidden="true"
-          />
-          <aside
-            className="b-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${product.name} 快捷选购与结算`}
-          >
-            <div className="b-drawer-handle" aria-hidden="true" />
-            <div className="b-drawer-scroll">
+      {/* ============ SIGNATURE 2-COLUMN LIVE-PASS CHECKOUT MODAL ============ */}
+      {drawerOpen &&
+        product &&
+        (() => {
+          const aura = brandAura(product.name, 0);
+          const brand = productBrand(product.name);
+          const modalNode = (
+            <div
+              className="popo-modal-backdrop"
+              role="presentation"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) closeDrawer();
+              }}
+            >
               <div
-                className="b-drawer-hero"
-                style={{ background: brandAura(product.name, 0).coverBg }}
+                className="popo-split-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${product.name} 快捷选购与结算`}
               >
-                <button
-                  type="button"
-                  className="b-drawer-close"
-                  onClick={closeDrawer}
-                  disabled={busy}
-                  aria-label="关闭抽屉"
-                >
-                  <X size={16} />
-                </button>
-                <div className="b-drawer-head-row">
-                  <div className="b-drawer-icon">
-                    <BoutiqueEmblem
-                      name={product.name}
-                      cover={product.cover}
-                      size={32}
-                    />
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="b-drawer-kicker">
-                      <span>{brandAura(product.name, 0).maker}</span>
-                      <span>·</span>
-                      <span>
-                        {product.delivery_mode === "manual"
-                          ? "手工发货"
-                          : "自动发卡"}
-                      </span>
-                      {demo && <span className="b-cover-chip">演示预览</span>}
-                    </div>
-                    <h2>{product.name}</h2>
-                    <div className="b-drawer-facts">
-                      {product.paid_order_count != null &&
-                        product.paid_order_count > 0 && (
-                          <span>{product.paid_order_count} 笔付款</span>
-                        )}
-                      {product.delivery_mode !== "manual" && !pendingPrice && (
-                        <span>
-                          {product.stock
-                            ? `库存 ${product.stock} 份`
-                            : "暂时售罄"}
-                        </span>
+                {/* Left Live Physical Pass Preview Rail */}
+                <aside className="popo-modal-rail">
+                  <div>
+                    <div className="popo-rail-eyebrow">LIVE EDITION PREVIEW</div>
+                    <div
+                      className="popo-rail-pass"
+                      style={{ background: aura.passBg }}
+                    >
+                      {brand && !product.cover && (
+                        <img
+                          className="wp-watermark"
+                          src={brand.image}
+                          alt=""
+                          aria-hidden="true"
+                        />
                       )}
-                      <Link
-                        to={`/p/${product.id}`}
-                        onClick={() => setDrawerOpen(false)}
-                      >
-                        详情页
-                        <ArrowUpRight size={13} aria-hidden="true" />
-                      </Link>
+                      <div className="rail-pass-top">
+                        <span>{aura.maker}</span>
+                        <span>
+                          {product.direct_redeem
+                            ? "站内直充"
+                            : product.delivery_mode === "manual"
+                              ? "手工发货"
+                              : "自动发卡"}
+                        </span>
+                      </div>
+                      <div className="rail-pass-mid">
+                        <span className="rail-pass-logo">
+                          <BoutiqueEmblem
+                            name={product.name}
+                            cover={product.cover}
+                            size={20}
+                          />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <strong>{product.name}</strong>
+                          <small>{productTier(product.name)}</small>
+                        </div>
+                      </div>
+                      <div className="rail-pass-bot">
+                        <span>QTY ×{actualQuantity}</span>
+                        <strong>
+                          {pendingPrice
+                            ? "待定价"
+                            : `¥${money(estimate.totalCents)}`}
+                        </strong>
+                      </div>
                     </div>
                   </div>
+
+                  <div className="popo-rail-bottom">
+                    <ul className="popo-rail-checks">
+                      <li>
+                        <i>✓</i>
+                        {product.delivery_mode === "manual"
+                          ? "付款后店主按序人工交付"
+                          : "付款成功自动秒发卡密"}
+                      </li>
+                      <li>
+                        <i>✓</i>
+                        {product.direct_redeem
+                          ? /gemini/i.test(product.name)
+                            ? "付款后附配套插件，一键取 Cookie 直充"
+                            : "弹窗内 4 步直充，免复制卡密"
+                          : "免登录凭邮箱随时查单"}
+                      </li>
+                      <li>
+                        <i>✓</i>
+                        {product.direct_redeem
+                          ? "凭据零落库，安全可控"
+                          : "附清晰兑换指引与订单售后"}
+                      </li>
+                    </ul>
+                    <Link
+                      to={`/p/${product.id}`}
+                      className="popo-rail-permalink"
+                      onClick={() => setDrawerOpen(false)}
+                    >
+                      查看完整商品详情页
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </aside>
+
+                {/* Right Checkout Panel */}
+                <div className="popo-modal-right">
+                  <header className="popo-m-head">
+                    <div className="popo-m-head-title">
+                      <span className="popo-m-mobile-ico">
+                        <BoutiqueEmblem
+                          name={product.name}
+                          cover={product.cover}
+                          size={20}
+                        />
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <h3>
+                          {product.name}
+                          {demo && <span className="b-cover-chip">演示预览</span>}
+                        </h3>
+                        <p>
+                          {product.delivery_mode !== "manual" && !pendingPrice
+                            ? product.stock
+                              ? `现货 ${product.stock} 份`
+                              : "暂时售罄"
+                            : product.delivery_mode === "manual"
+                              ? "手工排期发货"
+                              : "套餐即将上架"}
+                          {product.paid_order_count != null &&
+                            product.paid_order_count > 0 &&
+                            ` · ${product.paid_order_count} 笔已交付`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="popo-m-close"
+                      onClick={closeDrawer}
+                      disabled={busy}
+                      aria-label="关闭弹窗"
+                    >
+                      <X size={17} />
+                    </button>
+                  </header>
+
+                  <div className="popo-m-body">
+                    {renderCheckoutContent(true)}
+                  </div>
+
+                  {checkoutStep === "form" && (
+                    <footer className="popo-m-foot">
+                      <div className="popo-foot-total">
+                        <small>{totalLabel}</small>
+                        <strong aria-live="polite">
+                          {pendingPrice
+                            ? "待定价"
+                            : `¥${money(estimate.totalCents)}`}
+                        </strong>
+                      </div>
+                      <button
+                        className="popo-btn-primary"
+                        type="submit"
+                        form="store-order-form"
+                        disabled={
+                          busy ||
+                          paused ||
+                          pendingPrice ||
+                          paymentUnavailable ||
+                          soldOut
+                        }
+                      >
+                        <span>
+                          {paused
+                            ? "店铺暂停营业"
+                            : pendingPrice
+                              ? "套餐待上架"
+                              : soldOut
+                                ? "暂时售罄"
+                                : "确认订单"}
+                        </span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </button>
+                    </footer>
+                  )}
                 </div>
               </div>
-
-              <div className="b-drawer-body">{renderCheckoutContent(true)}</div>
             </div>
-
-            {checkoutStep === "form" && (
-              <div className="b-drawer-foot">
-                <div className="b-drawer-total-row">
-                  <span>{totalLabel}</span>
-                  <strong aria-live="polite">
-                    {pendingPrice ? (
-                      "待定价"
-                    ) : (
-                      <>
-                        <small>CNY</small>
-                        {money(estimate.totalCents)}
-                      </>
-                    )}
-                  </strong>
-                </div>
-                <button
-                  className="review-button"
-                  type="submit"
-                  form="store-order-form"
-                  disabled={
-                    busy ||
-                    paused ||
-                    pendingPrice ||
-                    paymentUnavailable ||
-                    soldOut
-                  }
-                >
-                  <span>
-                    {paused
-                      ? "店铺暂停营业"
-                      : pendingPrice
-                        ? "套餐待上架"
-                        : soldOut
-                          ? "暂时售罄"
-                          : "确认订单"}
-                  </span>
-                  <ArrowRight size={17} aria-hidden="true" />
-                </button>
-                <p className="purchase-secure">
-                  <LockKeyhole size={12} aria-hidden="true" />
-                  {demo
-                    ? "当前为演示预览，可完整体验下单流程"
-                    : "安全下单 · 订单随时可查"}
-                </p>
-              </div>
-            )}
-          </aside>
-        </>
-      )}
+          );
+          return typeof document !== "undefined"
+            ? createPortal(modalNode, document.body)
+            : modalNode;
+        })()}
 
       {/* ============ COMMAND-K SEARCH MODAL ============ */}
       {searchOpen && (
