@@ -22,7 +22,8 @@ func (h *Handler) AdminUpdateProduct(c *gin.Context) {
 		"category_id": true, "name": true, "description": true, "cover": true,
 		"price_cents": true, "original_price_cents": true, "redeem_url": true,
 		"cost_cents":   true,
-		"redeem_guide": true, "sort": true, "enabled": true,
+		"redeem_guide": true, "direct_redeem": true, "redeem_product_hint": true,
+		"sort": true, "enabled": true,
 		"delivery_mode": true,
 	}
 	updates := map[string]interface{}{}

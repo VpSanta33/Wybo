@@ -7,6 +7,7 @@ import {
   PackageCheck,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   Users,
@@ -19,6 +20,7 @@ import {
   useAllProducts,
   yuan,
   toCents,
+  type AdminCardRedemption,
   type AdminOrder,
   type AdminProduct,
   type Card,
@@ -298,11 +300,14 @@ function OrderDetail({
       delivery_mode?: "auto" | "manual";
     }[];
     cards: Card[];
+    card_redemptions?: AdminCardRedemption[];
   }>(`/orders/${orderNo}`);
   const { can } = useAccess();
   const [secrets, setSecrets] = useState<Record<number, Card>>({});
   const [revealing, setRevealing] = useState(false),
     [revealError, setRevealError] = useState("");
+  const [syncingRedeem, setSyncingRedeem] = useState(false);
+  const [syncRedeemError, setSyncRedeemError] = useState("");
   const show = Object.keys(secrets).length > 0;
   const manual = q.data?.items.some((item) => item.delivery_mode === "manual");
   const quantity =
@@ -346,6 +351,22 @@ function OrderDetail({
       setDeliveryError((e as Error).message);
     } finally {
       setSending(false);
+    }
+  }
+  async function syncRedemptions() {
+    if (syncingRedeem) return;
+    setSyncingRedeem(true);
+    setSyncRedeemError("");
+    try {
+      await adminApi(`/orders/${encodeURIComponent(orderNo)}/redemptions/sync`, {
+        method: "POST",
+      });
+      q.reload();
+      notify("已同步最新站内兑换状态");
+    } catch (e) {
+      setSyncRedeemError((e as Error).message);
+    } finally {
+      setSyncingRedeem(false);
     }
   }
   async function reveal() {
@@ -479,6 +500,78 @@ function OrderDetail({
                         : "确认库存补发"}
                   </button>
                 </form>
+              )}
+              {q.data.card_redemptions && q.data.card_redemptions.length > 0 && (
+                <div className="a-redemption-section">
+                  <div className="a-list-toolbar">
+                    <h3>站内兑换进度</h3>
+                    <button
+                      type="button"
+                      className="a-button"
+                      disabled={syncingRedeem}
+                      onClick={() => void syncRedemptions()}
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={syncingRedeem ? "spin" : ""}
+                      />
+                      {syncingRedeem ? "同步中…" : "同步兑换状态"}
+                    </button>
+                  </div>
+                  {syncRedeemError && <Banner>{syncRedeemError}</Banner>}
+                  <div className="a-redemption-list">
+                    {q.data.card_redemptions.map((r) => (
+                      <div className="a-redemption-item" key={r.card_id}>
+                        <div className="a-redemption-head">
+                          <strong>
+                            卡密 #{r.card_id} · {r.product_name || r.product_type}
+                          </strong>
+                          <Status
+                            value={
+                              r.succeeded
+                                ? "completed"
+                                : r.in_progress
+                                  ? "pending"
+                                  : r.status === "unredeemed"
+                                    ? "available"
+                                    : "failed"
+                            }
+                            label={
+                              r.succeeded
+                                ? "充值成功"
+                                : r.needs_captcha
+                                  ? "待 3DS 验证"
+                                  : r.in_progress
+                                    ? `处理中 (${r.stage || r.status})`
+                                    : r.status === "unredeemed"
+                                      ? "未兑换"
+                                      : `失败 (${r.cdk_status || r.status})`
+                            }
+                          />
+                        </div>
+                        <div className="a-redemption-meta">
+                          {r.account_email_masked && (
+                            <span>目标账号：{r.account_email_masked}</span>
+                          )}
+                          {r.remote_order_id ? (
+                            <span>上游单号：#{r.remote_order_id}</span>
+                          ) : null}
+                          {r.renewal_status && (
+                            <span>续费状态：{r.renewal_status}</span>
+                          )}
+                          {r.last_synced_at && (
+                            <span>同步：{shortDate(r.last_synced_at)}</span>
+                          )}
+                        </div>
+                        {r.last_message && (
+                          <small className="a-redemption-msg">
+                            {r.last_message}
+                          </small>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
               {q.data.cards.length > 0 && (
                 <>

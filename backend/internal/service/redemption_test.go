@@ -1,0 +1,646 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wybo/backend/internal/model"
+)
+
+func setupDirectRedeemOrder(t *testing.T, svc *Service, productName, hint, code string, paidAgo time.Duration) (*model.Order, model.Card) {
+	t.Helper()
+	cat, err := svc.CreateCategory("AI Direct", 0)
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	cost := int64(8000)
+	prod := &model.Product{
+		CategoryID:        cat.ID,
+		Name:              productName,
+		PriceCents:        12000,
+		CostCents:         &cost,
+		DeliveryMode:      model.DeliveryAuto,
+		DirectRedeem:      true,
+		RedeemProductHint: hint,
+		Enabled:           true,
+	}
+	if err := svc.CreateProduct(prod); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	if _, err := svc.ImportCards(ImportCardsReq{
+		ProductID:     prod.ID,
+		Lines:         []CardLine{{Code: code}, {Code: code + "-BACKUP"}},
+		UnitCostCents: &cost,
+	}); err != nil {
+		t.Fatalf("import cards: %v", err)
+	}
+	order, err := svc.CreateOrder(CreateOrderReq{
+		ProductID: prod.ID,
+		Quantity:  1,
+		Contact:   "buyer@example.com",
+		Email:     "buyer@example.com",
+	})
+	if err != nil {
+		t.Fatalf("create order: %v", err)
+	}
+	if err := svc.MarkPaid(order.OrderNo, "pay-"+code, model.GatewayStripe, order.TotalCents); err != nil {
+		t.Fatalf("mark paid: %v", err)
+	}
+	if paidAgo > 0 {
+		past := time.Now().Add(-paidAgo)
+		if err := svc.db.Model(&model.Order{}).Where("id = ?", order.ID).Update("paid_at", past).Error; err != nil {
+			t.Fatalf("backdate paid_at: %v", err)
+		}
+	}
+	order, err = svc.GetOrder(order.OrderNo)
+	if err != nil {
+		t.Fatalf("reload order: %v", err)
+	}
+	cards, err := svc.OrderCards(order.ID)
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("order cards: len=%d err=%v", len(cards), err)
+	}
+	return order, cards[0]
+}
+
+func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		seenDevices    = map[string]int{}
+		redeemPayloads []map[string]interface{}
+		resultCalls    int
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if dev := r.Header.Get("X-Redemption-Device"); dev != "" {
+			seenDevices[dev]++
+		}
+		mu.Unlock()
+
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/public/cdk/preview":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"redemption_token": "rtok_gpt_123",
+					"expires_in":       900,
+					"plan":             "gpt_plus_1m",
+					"plan_flow":        "plus_direct",
+					"product":          "gpt",
+				},
+			})
+		case "/api/v1/public/cdk/preflight":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"preflight_token":                "pftok_grace_1",
+					"eligible":                       false,
+					"account_email":                  "alice@openai.test",
+					"current_plan":                   "plus",
+					"subscription_recovery_required": true,
+					"recovery_message":               "宽限期订阅待解除",
+				},
+			})
+		case "/api/v1/public/cdk/recover-subscription":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"status":  "cleared",
+					"message": "原订阅已解除",
+					"preflight": map[string]interface{}{
+						"preflight_token":                "pftok_ready_2",
+						"eligible":                       true,
+						"account_email":                  "alice@openai.test",
+						"subscription_recovery_required": false,
+					},
+				},
+			})
+		case "/api/v1/public/cdk/redeem":
+			var req map[string]interface{}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			redeemPayloads = append(redeemPayloads, req)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"id":                   456,
+					"status":               "awaiting_card",
+					"stage":                "cdk_accepted",
+					"async_card_selection": true,
+				},
+			})
+		case "/api/v1/public/cdk/result":
+			mu.Lock()
+			resultCalls++
+			call := resultCalls
+			mu.Unlock()
+			if call == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"code": 0,
+					"data": map[string]interface{}{
+						"order": map[string]interface{}{
+							"id":               456,
+							"status":           "pending",
+							"stage":            "native_captcha",
+							"captcha_kind":     "stripe_3ds",
+							"captcha_state":    "required",
+							"account_email":    "alice@openai.test",
+							"card_last_four":   "4242",
+							"captcha_expires_at": time.Now().Add(3 * time.Minute).UnixMilli(),
+						},
+						"events": []map[string]string{
+							{"stage": "cdk_accepted", "status": "awaiting_card", "message": "卡密已受理"},
+						},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"order": map[string]interface{}{
+						"id":             456,
+						"status":         "completed",
+						"stage":          "completed",
+						"cdk_status":     "used",
+						"account_email":  "alice@openai.test",
+						"renewal_status": "cancelled",
+					},
+				},
+			})
+		case "/api/v1/public/cdk/native-captcha/params":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"paymentIntentId": "pi_123",
+					"publishableKey":  "pk_live_test",
+					"clientSecret":    "pi_secret_ephemeral_999",
+					"last4":           "4242",
+					"expiresAt":       time.Now().Add(180 * time.Second).UnixMilli(),
+				},
+			})
+		case "/api/v1/public/cdk/native-captcha/complete":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"status":       "running",
+					"stage":        "dispatching",
+					"granted":      true,
+					"user_message": "验证通过，正在继续充值",
+				},
+			})
+		case "/api/v1/lookup/cdk":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"cdk_code":      r.URL.Query().Get("code"),
+				"status":        "processing",
+				"used":          false,
+				"can_resubmit":  false,
+				"account_email": "alice@openai.test",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	if err := svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus 1M", "gpt", "CDK-GPT-1001", 0)
+	ctx := context.Background()
+
+	// Step 1: Preview
+	prev, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if prev.Redemption.ProductType != "gpt" || !prev.Redemption.RequiresPreflightToken {
+		t.Fatalf("unexpected preview product type: %+v", prev.Redemption)
+	}
+
+	// Step 2: Preflight (triggers grace-period recovery)
+	rawSecretSession := `{"sessionToken":"SECRET-SESSION-TOKEN-XYZ","user":{"email":"alice@openai.test"}}`
+	pf, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, rawSecretSession)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if !pf.SubscriptionRecoveryRequired || pf.PreflightToken != "pftok_grace_1" {
+		t.Fatalf("expected recovery required, got %+v", pf)
+	}
+	if pf.AccountEmailMasked == "alice@openai.test" || !strings.Contains(pf.AccountEmailMasked, "*") {
+		t.Fatalf("expected masked email, got %q", pf.AccountEmailMasked)
+	}
+
+	// Step 2b: Recover subscription
+	recov, err := svc.RedeemRecoverSubscription(ctx, order.OrderNo, order.Contact, card.ID, pf.PreflightToken)
+	if err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if recov.Status != "cleared" || recov.Preflight == nil || recov.Preflight.PreflightToken != "pftok_ready_2" {
+		t.Fatalf("unexpected recover result: %+v", recov)
+	}
+
+	// Step 3: Submit redeem (GPT must send preflight_token and NEVER credential)
+	submitted, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, recov.Preflight.PreflightToken, rawSecretSession)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !submitted.InProgress || submitted.Status != "awaiting_card" {
+		t.Fatalf("unexpected submitted state: %+v", submitted)
+	}
+	if len(redeemPayloads) != 1 {
+		t.Fatalf("expected 1 redeem call, got %d", len(redeemPayloads))
+	}
+	if redeemPayloads[0]["preflight_token"] != "pftok_ready_2" {
+		t.Fatalf("expected preflight_token pftok_ready_2, got %+v", redeemPayloads[0])
+	}
+	if _, leaked := redeemPayloads[0]["credential"]; leaked {
+		t.Fatalf("GPT /redeem must NOT re-send credential")
+	}
+
+	// Step 4: Status poll hits native_captcha -> fetch params -> complete -> final completed
+	st1, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("sync 1: %v", err)
+	}
+	if !st1.NeedsCaptcha {
+		t.Fatalf("expected needs_captcha=true, got %+v", st1)
+	}
+
+	capParams, err := svc.RedeemCaptchaParams(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("captcha params: %v", err)
+	}
+	if capParams.ClientSecret != "pi_secret_ephemeral_999" || capParams.PublishableKey != "pk_live_test" {
+		t.Fatalf("unexpected captcha params: %+v", capParams)
+	}
+
+	capDone, err := svc.RedeemCaptchaComplete(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("captcha complete: %v", err)
+	}
+	if !capDone.Granted {
+		t.Fatalf("expected granted=true, got %+v", capDone)
+	}
+
+	st2, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("sync 2: %v", err)
+	}
+	if !st2.Succeeded || st2.RenewalStatus != "cancelled" {
+		t.Fatalf("expected succeeded + cancelled renewal, got %+v", st2)
+	}
+
+	// Verify exact same X-Redemption-Device used across all stateful calls
+	if len(seenDevices) != 1 {
+		t.Fatalf("expected exactly 1 stable device ID across lifecycle, got %v", seenDevices)
+	}
+
+	// Verify zero persistence of raw credentials or Stripe clientSecret in DB
+	var rec model.CardRedemption
+	if err := svc.db.Where("card_id = ?", card.ID).First(&rec).Error; err != nil {
+		t.Fatalf("load rec: %v", err)
+	}
+	rawRow, _ := json.Marshal(rec)
+	if strings.Contains(string(rawRow), "SECRET-SESSION-TOKEN-XYZ") || strings.Contains(string(rawRow), "pi_secret_ephemeral_999") {
+		t.Fatalf("sensitive credential or clientSecret leaked into DB row: %s", string(rawRow))
+	}
+}
+
+func TestDirectRedeemClaudeAndGeminiDirectCredentialFlows(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		redeems  []map[string]interface{}
+		prefHits int
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/public/cdk/preview":
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			prod := "claude"
+			if strings.Contains(req["code"], "GEMINI") {
+				prod = "gemini"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"redemption_token": "rtok_" + prod,
+					"expires_in":       900,
+					"product":          prod,
+					"plan":             prod + "_pro",
+				},
+			})
+		case "/api/v1/public/cdk/preflight":
+			mu.Lock()
+			prefHits++
+			mu.Unlock()
+			// Claude preflight returns no preflight_token
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"eligible":      true,
+					"account_email": "bob@claude.test",
+				},
+			})
+		case "/api/v1/public/cdk/redeem":
+			var req map[string]interface{}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			redeems = append(redeems, req)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{"id": 901, "status": "queued", "stage": "cdk_accepted"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{"cdk_redeem_mode": "self_hosted", "cdk_redeem_base_url": upstream.URL})
+
+	ctx := context.Background()
+
+	// Claude: preflight runs without token, /redeem sends credential
+	orderC, cardC := setupDirectRedeemOrder(t, svc, "Claude Pro", "claude", "CDK-CLAUDE-1", 0)
+	if _, err := svc.RedeemStartPreview(ctx, orderC.OrderNo, orderC.Contact, cardC.ID); err != nil {
+		t.Fatalf("claude preview: %v", err)
+	}
+	pfC, err := svc.RedeemPreflight(ctx, orderC.OrderNo, orderC.Contact, cardC.ID, "sk-ant-sid01-demo")
+	if err != nil || pfC.RequiresPreflightToken || !pfC.Eligible {
+		t.Fatalf("unexpected claude preflight: %+v err=%v", pfC, err)
+	}
+	if _, err := svc.RedeemSubmit(ctx, orderC.OrderNo, orderC.Contact, cardC.ID, "", "sk-ant-sid01-demo"); err != nil {
+		t.Fatalf("claude submit: %v", err)
+	}
+
+	// Gemini: skips preflight entirely, /redeem sends credential
+	orderG, cardG := setupDirectRedeemOrder(t, svc, "Gemini Pro", "gemini", "CDK-GEMINI-1", 0)
+	prevG, err := svc.RedeemStartPreview(ctx, orderG.OrderNo, orderG.Contact, cardG.ID)
+	if err != nil || prevG.Redemption.SupportsPreflight {
+		t.Fatalf("gemini should skip preflight: %+v err=%v", prevG, err)
+	}
+	pfG, err := svc.RedeemPreflight(ctx, orderG.OrderNo, orderG.Contact, cardG.ID, "google-cookie")
+	if err != nil || !pfG.PreflightSkipped {
+		t.Fatalf("expected gemini preflight skipped, got %+v err=%v", pfG, err)
+	}
+	if prefHits != 1 {
+		t.Fatalf("expected preflight HTTP hit only once (for claude), got %d", prefHits)
+	}
+	if _, err := svc.RedeemSubmit(ctx, orderG.OrderNo, orderG.Contact, cardG.ID, "", "google-cookie"); err != nil {
+		t.Fatalf("gemini submit: %v", err)
+	}
+	if len(redeems) != 2 {
+		t.Fatalf("expected 2 redeem payloads, got %d", len(redeems))
+	}
+	for i, p := range redeems {
+		if _, hasTok := p["preflight_token"]; hasTok {
+			t.Fatalf("payload %d must not include preflight_token: %+v", i, p)
+		}
+		if _, hasCred := p["credential"]; !hasCred {
+			t.Fatalf("payload %d must include credential: %+v", i, p)
+		}
+	}
+}
+
+func TestAfterSalesRefundAndReplaceGuard(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/lookup/cdk" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"cdk_code":      r.URL.Query().Get("code"),
+				"status":        "used",
+				"used":          true,
+				"can_resubmit":  false,
+				"account_email": "used@customer.test",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{"cdk_redeem_mode": "self_hosted", "cdk_redeem_base_url": upstream.URL})
+
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus Guard", "gpt", "CDK-USED-99", 0)
+	ctx := context.Background()
+
+	// Without force, both ReplaceCard and DeliveredRefund must be blocked by live lookup guard
+	if _, err := svc.ReplaceCardWithOptions(ctx, order.OrderNo, card.ID, "客户反馈异常", false); err == nil || !strings.Contains(err.Error(), "拦截操作") {
+		t.Fatalf("expected ReplaceCard to be blocked by redeem guard, got err=%v", err)
+	}
+	if _, err := svc.DeliveredRefundWithOptions(ctx, order.OrderNo, "客户申请退款", "ref-123456", true, false); err == nil || !strings.Contains(err.Error(), "拦截操作") {
+		t.Fatalf("expected DeliveredRefund to be blocked by redeem guard, got err=%v", err)
+	}
+
+	// With explicit force=true, ReplaceCard succeeds
+	if _, err := svc.ReplaceCardWithOptions(ctx, order.OrderNo, card.ID, "人工核实后强制换卡", true); err != nil {
+		t.Fatalf("expected forced ReplaceCard to succeed, got %v", err)
+	}
+	// And forced DeliveredRefund succeeds
+	if _, err := svc.DeliveredRefundWithOptions(ctx, order.OrderNo, "人工核实后强制退款", "ref-force-999", true, true); err != nil {
+		t.Fatalf("expected forced DeliveredRefund to succeed, got %v", err)
+	}
+}
+
+func TestUnredeemedReminderAndBrandedHTMLEmails(t *testing.T) {
+	svc, _, _ := operationsFixture(t)
+
+	var (
+		mu       sync.Mutex
+		sentReqs []map[string]interface{}
+	)
+	oldClient := notificationHTTP
+	notificationHTTP = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(req.Body)
+			var payload map[string]interface{}
+			_ = json.Unmarshal(raw, &payload)
+			mu.Lock()
+			sentReqs = append(sentReqs, payload)
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"id":"em_test_1"}`)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	defer func() { notificationHTTP = oldClient }()
+
+	if err := svc.UpdateSettings(map[string]string{
+		"site_url":                   "https://shop.popopu.cc",
+		"site_name":                  `Popo <Shop>`,
+		"resend_enabled":             "true",
+		"resend_api_key":             "re_test_key",
+		"resend_from":                "orders@popopu.cc",
+		"cdk_reminder_enabled":       "true",
+		"cdk_reminder_delay_minutes": "15",
+	}); err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+
+	order, _ := setupDirectRedeemOrder(t, svc, "ChatGPT Plus 提醒测试", "gpt", "CDK-REMIND-1", 25*time.Minute)
+
+	// Sweep queues exactly one unredeemed reminder and deduplicates repeat sweeps
+	if n := svc.QueueUnredeemedReminders(); n != 1 {
+		t.Fatalf("expected 1 queued reminder, got %d", n)
+	}
+	if n := svc.QueueUnredeemedReminders(); n != 0 {
+		t.Fatalf("expected 0 queued reminders on second sweep, got %d", n)
+	}
+
+	// Process both delivery_email (from MarkPaid) and redeem_reminder
+	svc.ProcessNotifications(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sentReqs) != 2 {
+		t.Fatalf("expected 2 emails (delivery + reminder), got %d", len(sentReqs))
+	}
+	expectedLink := "https://shop.popopu.cc/orders?order_no=" + order.OrderNo
+	for idx, p := range sentReqs {
+		htmlStr, _ := p["html"].(string)
+		textStr, _ := p["text"].(string)
+		if htmlStr == "" || textStr == "" {
+			t.Fatalf("email %d missing html or text", idx)
+		}
+		if !strings.Contains(htmlStr, expectedLink) {
+			t.Fatalf("email %d HTML missing order link %s", idx, expectedLink)
+		}
+		if strings.Contains(htmlStr, "Popo <Shop>") {
+			t.Fatalf("email %d HTML did not escape site_name!", idx)
+		}
+		if !strings.Contains(htmlStr, "Popo &lt;Shop&gt;") {
+			t.Fatalf("email %d HTML missing escaped site_name", idx)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDirectRedeemRetryAndIdempotencySafety(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		redeemReqs  []map[string]interface{}
+		redeemCount int
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/public/cdk/preview":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"redemption_token": "rtok_retry_1",
+					"expires_in":       900,
+					"product":          "gemini",
+					"plan":             "gemini_pro",
+				},
+			})
+		case "/api/v1/public/cdk/redeem":
+			var req map[string]interface{}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			redeemCount++
+			call := redeemCount
+			redeemReqs = append(redeemReqs, req)
+			mu.Unlock()
+			if call == 1 {
+				// First submit gets accepted, then fails later with unused CDK
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"code": 0,
+					"data": map[string]interface{}{"id": 701, "status": "declined", "stage": "failed", "cdk_status": "unused"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{"id": 702, "status": "awaiting_card", "stage": "cdk_accepted"},
+			})
+		case "/api/v1/public/cdk/result":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code": 0,
+				"data": map[string]interface{}{
+					"order": map[string]interface{}{
+						"id":           701,
+						"status":       "declined",
+						"cdk_status":   "unused",
+						"can_resubmit": true,
+					},
+				},
+			})
+		case "/api/v1/lookup/cdk":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"cdk_code":     r.URL.Query().Get("code"),
+				"status":       "unused",
+				"used":         false,
+				"can_resubmit": true,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{"cdk_redeem_mode": "self_hosted", "cdk_redeem_base_url": upstream.URL})
+
+	order, card := setupDirectRedeemOrder(t, svc, "Gemini Retry Test", "gemini", "CDK-RETRY-1", 0)
+	ctx := context.Background()
+
+	if _, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	v1, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, "", "cookie-1")
+	if err != nil {
+		t.Fatalf("submit 1: %v", err)
+	}
+	if v1.Status != "declined" {
+		t.Fatalf("expected declined, got %+v", v1)
+	}
+	// Sync confirms cdk_status == "unused" & can_resubmit == true
+	vSync, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil || !vSync.CanResubmit {
+		t.Fatalf("expected can_resubmit=true after sync, got %+v err=%v", vSync, err)
+	}
+	// Retry allocates AttemptNo=2 with a new ClientRequestID
+	v2, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, "", "cookie-2")
+	if err != nil {
+		t.Fatalf("submit 2: %v", err)
+	}
+	if v2.AttemptNo != 2 || !v2.InProgress {
+		t.Fatalf("expected attempt 2 in progress, got %+v", v2)
+	}
+	if len(redeemReqs) != 2 || redeemReqs[0]["client_request_id"] == redeemReqs[1]["client_request_id"] {
+		t.Fatalf("expected distinct client_request_id across new attempt: %+v", redeemReqs)
+	}
+}

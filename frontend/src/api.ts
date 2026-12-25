@@ -7,9 +7,41 @@ const API_BASE = env.VITE_API_BASE_URL || "/api/v1";
 export const demoMode = env.VITE_DEMO_MODE === "true";
 
 class ApiError extends Error {
-  constructor(readonly code: number, message: string) {
+  constructor(
+    readonly code: number,
+    message: string,
+    readonly errorCode = "",
+  ) {
     super(message);
   }
+}
+
+async function redeemApi<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...options.headers },
+    signal: options.signal ?? AbortSignal.timeout(40000),
+  });
+  let body: { code?: number; message?: string; error_code?: string; data?: T } | null = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok || !body || body.code !== 0) {
+    throw new ApiError(
+      body?.code ?? response.status,
+      body?.message ||
+        (response.status >= 500
+          ? "代充服务暂时繁忙，请稍后重试。"
+          : "兑换请求未能完成，请核对填写信息。"),
+      body?.error_code || "",
+    );
+  }
+  return body.data as T;
 }
 
 export async function api<T>(
@@ -109,9 +141,17 @@ export async function loadCatalog(signal?: AbortSignal, productId?: string): Pro
         kind: "ai" as const,
         subtitle: p.description?.split("\n")[0] || "精选数字商品与实用工具",
         tags: /chatgpt\s*pro\s*(5|20|50)\s*x/i.test(p.name)
-          ? ["Pro 系列", `${p.name.match(/(5|20|50)\s*x/i)?.[0]} 套餐`]
+          ? [
+              "Pro 系列",
+              `${p.name.match(/(5|20|50)\s*x/i)?.[0]} 套餐`,
+              ...(p.direct_redeem ? ["站内直充"] : []),
+            ]
           : [
-              p.delivery_mode === "manual" ? "手工发货" : "自动发货",
+              p.direct_redeem
+                ? "站内直充"
+                : p.delivery_mode === "manual"
+                  ? "手工发货"
+                  : "自动发货",
               "数字商品",
             ],
       };
@@ -144,6 +184,94 @@ export function agentCode() {
     ""
   );
 }
+export interface CardRedemptionEvent {
+  stage: string;
+  status: string;
+  message: string;
+  created_at: string;
+}
+
+export interface CardRedemptionView {
+  card_id: number;
+  product_id: number;
+  product_name: string;
+  direct_redeem: boolean;
+  product_type: string;
+  plan_key: string;
+  plan_flow: string;
+  supports_preflight: boolean;
+  requires_preflight_token: boolean;
+  status: string;
+  stage: string;
+  cdk_status: string;
+  can_resubmit: boolean;
+  in_progress: boolean;
+  succeeded: boolean;
+  needs_captcha: boolean;
+  account_email_masked: string;
+  card_last_four: string;
+  renewal_status: string;
+  last_message: string;
+  last_error_code: string;
+  events: CardRedemptionEvent[];
+  captcha_kind: string;
+  captcha_state: string;
+  captcha_expires_at?: string;
+  token_expires_at?: string;
+  remote_order_id?: number;
+  attempt_no: number;
+  completed_at?: string;
+  last_synced_at?: string;
+}
+
+export interface RedeemPreviewResult {
+  redemption: CardRedemptionView;
+  funding_cap_minor?: number;
+  already_active: boolean;
+}
+
+export interface RedeemPreflightResult {
+  preflight_token?: string;
+  preflight_expires_at?: string;
+  preflight_skipped: boolean;
+  supports_preflight: boolean;
+  requires_preflight_token: boolean;
+  eligible: boolean;
+  account_email_masked: string;
+  current_plan: string;
+  subscription_status: string;
+  subscription_recovery_required: boolean;
+  recovery_message: string;
+  warnings: string[];
+  message: string;
+}
+
+export interface RedeemRecoverResult {
+  status: string;
+  message: string;
+  preflight?: RedeemPreflightResult;
+}
+
+export interface RedeemCaptchaParamsResult {
+  payment_intent_id: string;
+  publishable_key: string;
+  client_secret: string;
+  last4: string;
+  expires_at_ms: number;
+}
+
+export interface RedeemCaptchaCompleteResult {
+  status: string;
+  stage: string;
+  granted: boolean;
+  retry_allowed: boolean;
+  attempts_left: number;
+  exhausted: boolean;
+  expired: boolean;
+  user_message: string;
+  redemption: CardRedemptionView;
+}
+
 export interface ShopOrder {
   contact?: string;
   order_no: string;
@@ -162,13 +290,16 @@ export interface ShopOrder {
     child_order_no: string;
     amount_cents: number;
   }[];
-  cards?: { code: string; secret?: string }[];
+  cards?: { id?: number; product_id?: number; code: string; secret?: string }[];
   redemptions?: {
     product_id: number;
     product_name: string;
     redeem_url: string;
     redeem_guide: string;
+    direct_redeem?: boolean;
+    redeem_product_hint?: string;
   }[];
+  card_redemptions?: CardRedemptionView[];
 }
 
 export interface PaymentGateway {
@@ -314,6 +445,98 @@ export async function checkOrderPayment(orderNo: string, contact: string, signal
   return api<{ checked: boolean }>(`/orders/${encodeURIComponent(orderNo)}/check-payment`, {
     method: "POST", body: JSON.stringify({ contact }), signal,
   });
+}
+
+export async function redeemPreview(orderNo: string, cardId: number, contact: string) {
+  return redeemApi<RedeemPreviewResult>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/preview`,
+    { method: "POST", body: JSON.stringify({ contact }) },
+  );
+}
+
+export async function redeemPreflight(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+  session: string,
+) {
+  return redeemApi<RedeemPreflightResult>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/preflight`,
+    { method: "POST", body: JSON.stringify({ contact, session }) },
+  );
+}
+
+export async function redeemRecoverSubscription(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+  preflightToken: string,
+) {
+  return redeemApi<RedeemRecoverResult>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/recover`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        contact,
+        preflight_token: preflightToken,
+        confirmed: true,
+      }),
+    },
+  );
+}
+
+export async function redeemSubmit(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+  params: { preflightToken?: string; session?: string },
+) {
+  return redeemApi<CardRedemptionView>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/submit`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        contact,
+        preflight_token: params.preflightToken || "",
+        session: params.session || "",
+        authorized: true,
+      }),
+    },
+  );
+}
+
+export async function redeemStatus(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+  signal?: AbortSignal,
+) {
+  return redeemApi<CardRedemptionView>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/status?contact=${encodeURIComponent(contact)}`,
+    { signal },
+  );
+}
+
+export async function redeemCaptchaParams(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+) {
+  return redeemApi<RedeemCaptchaParamsResult>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/captcha-params`,
+    { method: "POST", body: JSON.stringify({ contact }) },
+  );
+}
+
+export async function redeemCaptchaComplete(
+  orderNo: string,
+  cardId: number,
+  contact: string,
+) {
+  return redeemApi<RedeemCaptchaCompleteResult>(
+    `/orders/${encodeURIComponent(orderNo)}/cards/${cardId}/redeem/captcha-complete`,
+    { method: "POST", body: JSON.stringify({ contact }) },
+  );
 }
 
 export type PaymentCheckout = {

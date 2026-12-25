@@ -82,6 +82,8 @@ export function ProductEditor({
   const [uploading, setUploading] = useState(false);
   const [guide, setGuide] = useState(product?.redeem_guide || "");
   const [redeemUrl, setRedeemUrl] = useState(product?.redeem_url || "");
+  const [directRedeem, setDirectRedeem] = useState(product?.direct_redeem ?? false);
+  const [redeemHint, setRedeemHint] = useState(product?.redeem_product_hint || "auto");
   const [enabled, setEnabled] = useState(product?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +111,8 @@ export function ProductEditor({
           price_cents: toCents(price),
           redeem_guide: guide,
           redeem_url: redeemUrl.trim(),
+          direct_redeem: deliveryMode === "auto" ? directRedeem : false,
+          redeem_product_hint: deliveryMode === "auto" && directRedeem ? redeemHint : "",
           enabled,
         }),
       });
@@ -271,14 +275,49 @@ export function ProductEditor({
         >
           <select
             value={deliveryMode}
-            onChange={(e) =>
-              setDeliveryMode(e.target.value === "manual" ? "manual" : "auto")
-            }
+            onChange={(e) => {
+              const next = e.target.value === "manual" ? "manual" : "auto";
+              setDeliveryMode(next);
+              if (next === "manual") setDirectRedeem(false);
+            }}
           >
             <option value="auto">自动发货</option>
             <option value="manual">手工发货</option>
           </select>
         </Field>
+        {deliveryMode === "auto" && (
+          <div className="a-direct-redeem-box">
+            <label className="a-check">
+              <input
+                type="checkbox"
+                checked={directRedeem}
+                onChange={(e) => setDirectRedeem(e.target.checked)}
+              />
+              启用站内直接兑换（接自建代充服务，购买后在订单页内完成充值）
+            </label>
+            {directRedeem && (
+              <Field
+                label="代充商品识别类型"
+                hint="默认「自动识别」由代充服务根据卡密套餐返回；也可显式指定以便展示更精准的凭据获取引导。"
+              >
+                <select
+                  value={redeemHint}
+                  onChange={(e) => setRedeemHint(e.target.value)}
+                >
+                  <option value="auto">自动识别（推荐）</option>
+                  <option value="gpt">ChatGPT (gpt)</option>
+                  <option value="claude">Claude (claude)</option>
+                  <option value="grok">Grok / SuperGrok (grok)</option>
+                  <option value="x">X Premium (x)</option>
+                  <option value="gemini">Gemini (gemini)</option>
+                  <option value="nous">Nous Hermes (nous)</option>
+                  <option value="devin">Devin (devin)</option>
+                  <option value="opencode">opencode (opencode)</option>
+                </select>
+              </Field>
+            )}
+          </div>
+        )}
         <Field
           label="商品说明"
           hint="建议写清套餐规格、适用地区、开通方式与质保售后，有助于 Google 收录与提高转化。"
@@ -603,6 +642,7 @@ export default function Products({
                       />
                       <small>
                         {p.delivery_mode === "manual" ? "手工发货" : "自动发货"}
+                        {p.direct_redeem ? " · 站内直充" : ""}
                       </small>
                     </td>
                     <td>

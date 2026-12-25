@@ -60,6 +60,8 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		OriginalPriceCents int64  `json:"original_price_cents"`
 		RedeemURL          string `json:"redeem_url"`
 		RedeemGuide        string `json:"redeem_guide"`
+		DirectRedeem       bool   `json:"direct_redeem"`
+		RedeemProductHint  string `json:"redeem_product_hint"`
 		Sort               int    `json:"sort"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -74,7 +76,9 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		CategoryID: req.CategoryID, Name: req.Name, Description: req.Description,
 		Cover: req.Cover, DeliveryMode: req.DeliveryMode, PriceCents: req.PriceCents, OriginalPriceCents: req.OriginalPriceCents,
 		CostCents: req.CostCents,
-		RedeemURL: req.RedeemURL, RedeemGuide: req.RedeemGuide, Sort: req.Sort, Enabled: true,
+		RedeemURL: req.RedeemURL, RedeemGuide: req.RedeemGuide,
+		DirectRedeem: req.DirectRedeem, RedeemProductHint: req.RedeemProductHint,
+		Sort: req.Sort, Enabled: true,
 	}
 	if req.Enabled != nil {
 		p.Enabled = *req.Enabled

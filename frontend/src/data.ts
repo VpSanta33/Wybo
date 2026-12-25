@@ -22,6 +22,8 @@ export interface Product {
   paid_order_count?: number;
   cover?: string;
   redeem_guide?: string;
+  direct_redeem?: boolean;
+  redeem_product_hint?: string;
   kind: ProductKind;
   art: ProductArt;
   subtitle: string;

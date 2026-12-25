@@ -123,10 +123,12 @@ func (s *Service) CustomerGateways() ([]PublicGateway, error) {
 }
 
 type OrderRedemption struct {
-	ProductID   uint   `json:"product_id"`
-	ProductName string `json:"product_name"`
-	RedeemURL   string `json:"redeem_url"`
-	RedeemGuide string `json:"redeem_guide"`
+	ProductID         uint   `json:"product_id"`
+	ProductName       string `json:"product_name"`
+	RedeemURL         string `json:"redeem_url"`
+	RedeemGuide       string `json:"redeem_guide"`
+	DirectRedeem      bool   `json:"direct_redeem"`
+	RedeemProductHint string `json:"redeem_product_hint"`
 }
 
 const defaultRedeemURL = "https://cdk.fksanta.cc/"
@@ -135,7 +137,7 @@ const defaultRedeemURL = "https://cdk.fksanta.cc/"
 func (s *Service) OrderRedemptions(orderID uint) ([]OrderRedemption, error) {
 	rows := []OrderRedemption{}
 	err := s.db.Model(&model.OrderItem{}).
-		Select("order_items.product_id, order_items.product_name, products.redeem_url, products.redeem_guide").
+		Select("order_items.product_id, order_items.product_name, products.redeem_url, products.redeem_guide, products.direct_redeem, products.redeem_product_hint").
 		Joins("LEFT JOIN products ON products.id = order_items.product_id").
 		Where("order_items.order_id = ?", orderID).Order("order_items.id ASC").Scan(&rows).Error
 	defaultURL := strings.TrimSpace(s.setting("default_redeem_url", defaultRedeemURL))

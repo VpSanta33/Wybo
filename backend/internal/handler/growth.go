@@ -91,15 +91,16 @@ func (h *Handler) AdminCancelPurchase(c *gin.Context) {
 func (h *Handler) AdminAfterSales(c *gin.Context) { v, e := h.svc.AfterSales(); reply(c, v, e) }
 func (h *Handler) AdminReplaceCard(c *gin.Context) {
 	var v struct {
-		OrderNo string `json:"order_no"`
-		CardID  uint   `json:"card_id"`
-		Reason  string `json:"reason"`
+		OrderNo       string `json:"order_no"`
+		CardID        uint   `json:"card_id"`
+		Reason        string `json:"reason"`
+		ForceRedeemed bool   `json:"force_redeemed"`
 	}
 	if c.ShouldBindJSON(&v) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	r, e := h.svc.ReplaceCard(v.OrderNo, v.CardID, v.Reason)
+	r, e := h.svc.ReplaceCardWithOptions(c.Request.Context(), v.OrderNo, v.CardID, v.Reason, v.ForceRedeemed)
 	reply(c, r, e)
 }
 func (h *Handler) AdminUpgrade(c *gin.Context) {
@@ -122,16 +123,17 @@ func (h *Handler) AdminUpgrade(c *gin.Context) {
 }
 func (h *Handler) AdminDeliveredRefund(c *gin.Context) {
 	var v struct {
-		OrderNo   string `json:"order_no"`
-		Reference string `json:"reference"`
-		Reason    string `json:"reason"`
-		Confirm   bool   `json:"confirm"`
+		OrderNo       string `json:"order_no"`
+		Reference     string `json:"reference"`
+		Reason        string `json:"reason"`
+		Confirm       bool   `json:"confirm"`
+		ForceRedeemed bool   `json:"force_redeemed"`
 	}
 	if c.ShouldBindJSON(&v) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	r, e := h.svc.DeliveredRefund(v.OrderNo, v.Reason, v.Reference, v.Confirm)
+	r, e := h.svc.DeliveredRefundWithOptions(c.Request.Context(), v.OrderNo, v.Reason, v.Reference, v.Confirm, v.ForceRedeemed)
 	reply(c, r, e)
 }
 func (h *Handler) AdminCancelSettlement(c *gin.Context) {

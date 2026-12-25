@@ -191,6 +191,7 @@ func (s *Service) StartOperations(ctx context.Context) {
 					s.Audit(0, "expiration.failed", "orders", 500)
 				}
 				s.AutoDeliver()
+				s.QueueUnredeemedReminders()
 				s.RefreshStockAlerts()
 				s.sendStockAlerts(ctx)
 				hours, _ := strconv.Atoi(s.setting("backup_interval_hours", "0"))

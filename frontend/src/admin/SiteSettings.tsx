@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Upload,
   Webhook,
+  Zap,
 } from "lucide-react";
 import { SiteLogo, useSite } from "../Site";
 import { supportChannels } from "../SupportContacts";
@@ -70,6 +71,18 @@ const tabs = [
     title: "支付地址",
     icon: CreditCard,
     keys: ["pay_notify_base", "pay_return_url"],
+  },
+  {
+    id: "redemption",
+    title: "站内代充",
+    icon: Zap,
+    keys: [
+      "cdk_redeem_mode",
+      "cdk_redeem_base_url",
+      "zovocard_api_key",
+      "cdk_reminder_enabled",
+      "cdk_reminder_delay_minutes",
+    ],
   },
 ];
 const barkKeys = ["order_bark_server", "order_bark_key", "order_bark_group"];
@@ -671,6 +684,81 @@ function SettingsForm({
                 )}
               </div>
             </section>
+          )}
+          {active.id === "redemption" && (
+            <>
+              <section className="a-panel a-settings-panel">
+                <div className="a-settings-intro">
+                  <i className="a-icon-blue">
+                    <Zap size={22} />
+                  </i>
+                  <h2>自建代充服务接入</h2>
+                  <p>
+                    开启后，勾选「启用站内直接兑换」的商品会在付款出卡后直接引导顾客在订单页内完成验码、安全预检与实时充值。
+                  </p>
+                </div>
+                <div>
+                  <Field
+                    label="接入模式"
+                    hint="自托管 CDK 站默认对接 /api/v1/public/cdk/* 与 /api/v1/lookup/cdk；ZovoCard 直连对接官方 /api/v1/cdk/*。"
+                  >
+                    <select
+                      value={v.cdk_redeem_mode || "self_hosted"}
+                      onChange={(e) => set("cdk_redeem_mode", e.target.value)}
+                    >
+                      <option value="self_hosted">
+                        自托管 CDK 兑换站（推荐，如 cdk.popopu.cc）
+                      </option>
+                      <option value="zovocard">ZovoCard 官方直连</option>
+                    </select>
+                  </Field>
+                  {input(
+                    "cdk_redeem_base_url",
+                    "代充服务根地址",
+                    "默认 https://cdk.popopu.cc；不含末尾斜杠，仅由服务端代为请求，顾客浏览器无需跨域直连。",
+                    "url",
+                  )}
+                  {input(
+                    "zovocard_api_key",
+                    "ZovoCard OpenAPI Key（可选）",
+                    "仅在需要调用 ZovoCard 官方 OpenAPI 同步订单详情时填写；自托管 CDK 站可留空。保存后加密并显示为 ********。",
+                    "password",
+                  )}
+                </div>
+              </section>
+              <section className="a-panel a-settings-panel">
+                <div className="a-settings-intro">
+                  <i className="a-icon-violet">
+                    <Mail size={22} />
+                  </i>
+                  <h2>未兑换自动提醒</h2>
+                  <p>
+                    顾客购买站内直充商品后若忘记继续兑换，系统将自动发送一封带订单直达按钮的提醒邮件（每单仅发一次）。
+                  </p>
+                </div>
+                <div>
+                  {toggle(
+                    "cdk_reminder_enabled",
+                    "启用未兑换邮件提醒",
+                    "需同时在「邮件与推送」中开启 Resend 邮件通知。",
+                  )}
+                  <Field
+                    label="提醒延迟时间（分钟）"
+                    hint="付款完成超过设定分钟数且仍有未兑换卡密时发送，范围 5–1440 分钟（默认 15 分钟）。"
+                  >
+                    <input
+                      type="number"
+                      min="5"
+                      max="1440"
+                      value={v.cdk_reminder_delay_minutes || "15"}
+                      onChange={(e) =>
+                        set("cdk_reminder_delay_minutes", e.target.value)
+                      }
+                    />
+                  </Field>
+                </div>
+              </section>
+            </>
           )}
         </fieldset>
         <div className="a-site-save">

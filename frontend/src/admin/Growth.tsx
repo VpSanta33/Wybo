@@ -15,6 +15,7 @@ import {
   useAllProducts,
   yuan,
   toCents,
+  type AdminCardRedemption,
   type Card,
 } from "./api";
 import { useAccess } from "./access";
@@ -1170,7 +1171,9 @@ export function AfterSales({ notify }: Props) {
     [amount, setAmount] = useState(""),
     [reference, setReference] = useState(""),
     [confirm, setConfirm] = useState(false),
+    [forceRedeemed, setForceRedeemed] = useState(false),
     [cards, setCards] = useState<Card[]>([]),
+    [redemptions, setRedemptions] = useState<AdminCardRedemption[]>([]),
     [lookup, setLookup] = useState(false),
     [lookupError, setLookupError] = useState("");
   function open(kind: string) {
@@ -1178,21 +1181,25 @@ export function AfterSales({ notify }: Props) {
     setNo("");
     setReason("");
     setCards([]);
+    setRedemptions([]);
     setCardID("");
     setProductID("");
     setAmount("");
     setReference("");
     setConfirm(false);
+    setForceRedeemed(false);
     setLookupError("");
   }
   async function load() {
     setLookup(true);
     setLookupError("");
     try {
-      const v = await adminApi<{ cards: Card[] }>(
-        `/orders/${encodeURIComponent(no.trim())}`,
-      );
+      const v = await adminApi<{
+        cards: Card[];
+        card_redemptions?: AdminCardRedemption[];
+      }>(`/orders/${encodeURIComponent(no.trim())}`);
       setCards(v.cards || []);
+      setRedemptions(v.card_redemptions || []);
       setCardID(String(v.cards?.[0]?.id || ""));
       if (!v.cards?.length) setLookupError("该订单没有当前有效的已发卡密");
     } catch (e) {
@@ -1337,6 +1344,7 @@ export function AfterSales({ notify }: Props) {
                 order_no: no.trim(),
                 card_id: Number(cardID),
                 reason,
+                force_redeemed: forceRedeemed,
               });
               notify("已换发新卡，客户查询页已更新");
             } else {
@@ -1345,6 +1353,7 @@ export function AfterSales({ notify }: Props) {
                 reference,
                 reason,
                 confirm,
+                force_redeemed: forceRedeemed,
               });
               notify("售后退款已登记，成本与已打款佣金保留");
             }
@@ -1381,11 +1390,22 @@ export function AfterSales({ notify }: Props) {
                       onChange={(e) => setCardID(e.target.value)}
                     >
                       <option value="">先读取订单卡密</option>
-                      {cards.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          卡密 #{c.id} · 商品 #{c.product_id}
-                        </option>
-                      ))}
+                      {cards.map((c) => {
+                        const r = redemptions.find((x) => x.card_id === c.id);
+                        const tag = r
+                          ? r.succeeded
+                            ? " · [已核销充值]"
+                            : r.in_progress
+                              ? " · [充值处理中]"
+                              : " · [未兑换]"
+                          : "";
+                        return (
+                          <option key={c.id} value={c.id}>
+                            卡密 #{c.id} · 商品 #{c.product_id}
+                            {tag}
+                          </option>
+                        );
+                      })}
                     </select>
                   </Field>
                 </>
@@ -1448,6 +1468,16 @@ export function AfterSales({ notify }: Props) {
                     已在渠道完成全额退款，并核对凭证
                   </label>
                 </>
+              )}
+              {(action === "replace" || action === "refund") && (
+                <label className="a-checkbox a-force-check">
+                  <input
+                    type="checkbox"
+                    checked={forceRedeemed}
+                    onChange={(e) => setForceRedeemed(e.target.checked)}
+                  />
+                  我已人工核实代充卡密状态，强制执行（忽略已核销 / 处理中拦截）
+                </label>
               )}
             </>
           }

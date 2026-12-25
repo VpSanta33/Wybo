@@ -172,6 +172,8 @@ func (h *Handler) GetOrder(c *gin.Context) {
 	if order.Status == model.OrderCompleted {
 		cards, _ := h.publicService(c).OrderCards(order.ID)
 		data["cards"] = cards
+		cardRedemptions, _ := h.publicService(c).OrderCardRedemptions(order.ID, false)
+		data["card_redemptions"] = cardRedemptions
 	}
 	response.OK(c, data)
 }

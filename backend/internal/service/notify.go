@@ -66,11 +66,19 @@ func (s *Service) NotifyByEmail(orderNo string) error {
 var errNotificationDisabled = errors.New("通知已停用")
 
 func (s *Service) sendResend(ctx context.Context, to, subject, text, idempotency string) error {
+	return s.sendResendEmail(ctx, to, subject, text, "", idempotency)
+}
+
+func (s *Service) sendResendEmail(ctx context.Context, to, subject, text, htmlBody, idempotency string) error {
 	key, from := s.setting("resend_api_key", ""), s.setting("resend_from", "")
 	if key == "" || from == "" {
 		return errors.New("Resend 配置不完整")
 	}
-	data, _ := json.Marshal(map[string]interface{}{"from": from, "to": []string{to}, "subject": subject, "text": text})
+	payload := map[string]interface{}{"from": from, "to": []string{to}, "subject": subject, "text": text}
+	if strings.TrimSpace(htmlBody) != "" {
+		payload["html"] = htmlBody
+	}
+	data, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -100,10 +108,11 @@ func (s *Service) sendNotification(ctx context.Context, job model.Notification) 
 	if err := s.db.First(&o, job.OrderID).Error; err != nil {
 		return err
 	}
-	if (job.Channel == "delivery_email" || job.Channel == "merchant_email") && s.setting("resend_enabled", "false") != "true" {
+	isCustomerEmail := job.Channel == "delivery_email" || job.Channel == "redeem_reminder"
+	if (isCustomerEmail || job.Channel == "merchant_email") && s.setting("resend_enabled", "false") != "true" {
 		return errNotificationDisabled
 	}
-	if job.Channel != "delivery_email" && (s.setting("order_push_enabled", "false") != "true" || (o.Status != model.OrderPaid && o.Status != model.OrderCompleted)) {
+	if !isCustomerEmail && (s.setting("order_push_enabled", "false") != "true" || (o.Status != model.OrderPaid && o.Status != model.OrderCompleted)) {
 		return errNotificationDisabled
 	}
 	key := fmt.Sprintf("wybo-%d-%s", o.ID, job.Channel)
@@ -115,38 +124,42 @@ func (s *Service) sendNotification(ctx context.Context, job model.Notification) 
 		if err != nil {
 			return err
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "订单 %s 已完成，以下是您的商品：\n\n", o.OrderNo)
-		for i, c := range cards {
-			fmt.Fprintf(&b, "%d. %s", i+1, c.Code)
-			if c.Secret != "" {
-				fmt.Fprintf(&b, "  密码：%s", c.Secret)
-			}
-			b.WriteString("\n")
-		}
 		guides, err := s.OrderRedemptions(o.ID)
 		if err != nil {
 			return err
 		}
-		b.WriteString("\n兑换与使用：\n")
-		for _, guide := range guides {
-			fmt.Fprintf(&b, "\n%s\n", guide.ProductName)
-			if guide.RedeemURL != "" {
-				fmt.Fprintf(&b, "兑换入口：%s\n", guide.RedeemURL)
+		shop := s.orderShopName(o)
+		subject, textBody, htmlBody := buildDeliveryEmail(shop, s.orderPublicBaseURL(o), o, cards, guides)
+		return s.sendResendEmail(ctx, o.Email, subject, textBody, htmlBody, key)
+	}
+	if job.Channel == "redeem_reminder" {
+		if s.setting("cdk_reminder_enabled", "true") != "true" || o.Status != model.OrderCompleted || o.RefundedCents > 0 || strings.TrimSpace(o.Email) == "" {
+			return errNotificationDisabled
+		}
+		views, err := s.OrderCardRedemptions(o.ID, false)
+		if err != nil {
+			return err
+		}
+		unredeemed := 0
+		seenNames := map[string]bool{}
+		productNames := []string{}
+		for _, v := range views {
+			if !v.DirectRedeem || v.Succeeded || v.InProgress {
+				continue
 			}
-			if guide.RedeemGuide != "" {
-				fmt.Fprintln(&b, guide.RedeemGuide)
-			}
-			if guide.RedeemURL == "" && guide.RedeemGuide == "" {
-				b.WriteString("请回到小铺查询订单，通过订单售后联系店主获取使用说明。\n")
+			unredeemed++
+			if v.ProductName != "" && !seenNames[v.ProductName] {
+				seenNames[v.ProductName] = true
+				productNames = append(productNames, v.ProductName)
 			}
 		}
-		shop := s.shopName()
-		if o.StationID != nil && o.AgentName != "" {
-			shop = o.AgentName // 分站订单保存了买家下单时的店名。
+		if unredeemed == 0 {
+			return errNotificationDisabled
 		}
-		b.WriteString("\n请妥善保管商品信息。\n" + shop)
-		return s.sendResend(ctx, o.Email, "您的商品已送达 · "+shop, b.String(), key)
+		shop := s.orderShopName(o)
+		support := firstNonEmpty(s.setting("customer_service", ""), s.setting("support_telegram", ""), s.setting("support_qq", ""))
+		subject, textBody, htmlBody := buildUnredeemedReminderEmail(shop, s.orderPublicBaseURL(o), o, productNames, unredeemed, support)
+		return s.sendResendEmail(ctx, o.Email, subject, textBody, htmlBody, key)
 	}
 	if job.Channel == "merchant_bark" {
 		return s.sendBarkOrder(ctx, o)

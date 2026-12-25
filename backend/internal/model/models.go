@@ -72,6 +72,8 @@ type Product struct {
 	OriginalPriceCents int64      `json:"original_price_cents"`
 	RedeemURL          string     `gorm:"size:255" json:"redeem_url"`
 	RedeemGuide        string     `gorm:"type:text" json:"redeem_guide"`
+	DirectRedeem       bool       `gorm:"not null;default:false" json:"direct_redeem"`
+	RedeemProductHint  string     `gorm:"size:32" json:"redeem_product_hint"`
 	Stock              int        `gorm:"default:0" json:"stock"` // 冗余：= available 卡密数
 	StockoutBarkQueued bool       `gorm:"not null;default:false" json:"-"`
 	Sales              int        `gorm:"default:0" json:"sales"`
@@ -148,9 +150,10 @@ type Order struct {
 	Contact         string     `gorm:"size:128;not null;index" json:"contact"` // 联系方式（查卡凭证）
 	Email           string     `gorm:"size:128" json:"email"`
 	CouponID        *uint      `json:"coupon_id"`
-	PayMethod       string     `gorm:"size:32" json:"pay_method"`
-	PaidAt          *time.Time `gorm:"index" json:"paid_at"`
-	ExpiredAt       time.Time  `gorm:"index" json:"expired_at"` // 超时关闭时间
+	PayMethod            string     `gorm:"size:32" json:"pay_method"`
+	PaidAt               *time.Time `gorm:"index" json:"paid_at"`
+	RedeemReminderSentAt *time.Time `gorm:"index" json:"redeem_reminder_sent_at"`
+	ExpiredAt            time.Time  `gorm:"index" json:"expired_at"` // 超时关闭时间
 	CleanedAt       *time.Time `gorm:"index" json:"-"`          // 后台清理时间，保留查单与迟到支付处理
 	CreatedAt       time.Time  `gorm:"index" json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
@@ -421,4 +424,38 @@ type TicketMessage struct {
 	Content   string    `json:"content"`
 	Internal  bool      `json:"internal"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// CardRedemption tracks in-site post-purchase CDK redemption state per delivered card.
+// Raw customer credentials (Session JSON, cookies, tokens, passwords) are never persisted.
+type CardRedemption struct {
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	OrderID            uint       `gorm:"index;not null" json:"order_id"`
+	CardID             uint       `gorm:"uniqueIndex;not null" json:"card_id"`
+	DeviceID           string     `gorm:"size:80;not null" json:"-"`
+	AttemptNo          int        `gorm:"not null;default:1" json:"attempt_no"`
+	ClientRequestID    string     `gorm:"size:80" json:"-"`
+	RedemptionToken    string     `gorm:"size:512" json:"-"`
+	TokenExpiresAt     *time.Time `json:"token_expires_at,omitempty"`
+	ProductType        string     `gorm:"size:32" json:"product_type"`
+	PlanKey            string     `gorm:"size:64" json:"plan_key"`
+	PlanFlow           string     `gorm:"size:32" json:"plan_flow"`
+	RemoteOrderID      int64      `gorm:"index" json:"remote_order_id"`
+	Status             string     `gorm:"size:32;index;not null;default:unredeemed" json:"status"`
+	Stage              string     `gorm:"size:64" json:"stage"`
+	CDKStatus          string     `gorm:"size:32" json:"cdk_status"`
+	CanResubmit        bool       `gorm:"not null;default:false" json:"can_resubmit"`
+	AccountEmailMasked string     `gorm:"size:128" json:"account_email_masked"`
+	CardLastFour       string     `gorm:"size:16" json:"card_last_four"`
+	RenewalStatus      string     `gorm:"size:32" json:"renewal_status"`
+	LastMessage        string     `gorm:"size:500" json:"last_message"`
+	LastErrorCode      string     `gorm:"size:64" json:"last_error_code"`
+	EventsJSON         string     `gorm:"type:text" json:"-"`
+	CaptchaKind        string     `gorm:"size:32" json:"captcha_kind"`
+	CaptchaState       string     `gorm:"size:32" json:"captcha_state"`
+	CaptchaExpiresAt   *time.Time `json:"captcha_expires_at,omitempty"`
+	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+	LastSyncedAt       *time.Time `json:"last_synced_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }

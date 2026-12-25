@@ -56,6 +56,9 @@ func permissionFor(method, path string) string {
 		if strings.HasSuffix(p, "/deliver") || strings.HasSuffix(p, "/fulfill") {
 			return "inventory"
 		}
+		if strings.HasSuffix(p, "/redemptions/sync") {
+			return "orders.read"
+		}
 		if method == "GET" {
 			return "orders.read"
 		}

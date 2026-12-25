@@ -221,6 +221,8 @@ export interface AdminProduct {
   original_price_cents: number;
   redeem_url: string;
   redeem_guide: string;
+  direct_redeem?: boolean;
+  redeem_product_hint?: string;
   stock: number;
   sales: number;
   enabled: boolean;
@@ -343,6 +345,31 @@ export interface Notification {
   attempts: number;
   last_error: string;
   created_at: string;
+}
+
+export interface AdminCardRedemption {
+  card_id: number;
+  product_id: number;
+  product_name: string;
+  direct_redeem: boolean;
+  product_type: string;
+  plan_key: string;
+  status: string;
+  stage: string;
+  cdk_status: string;
+  can_resubmit: boolean;
+  in_progress: boolean;
+  succeeded: boolean;
+  needs_captcha: boolean;
+  account_email_masked: string;
+  card_last_four: string;
+  renewal_status: string;
+  last_message: string;
+  last_error_code: string;
+  remote_order_id?: number;
+  attempt_no: number;
+  completed_at?: string;
+  last_synced_at?: string;
 }
 
 export function orderNet(o: AdminOrder) {

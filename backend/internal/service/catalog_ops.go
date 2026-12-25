@@ -39,6 +39,22 @@ func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
 		}
 		updates["redeem_url"] = value
 	}
+	if raw, ok := updates["direct_redeem"]; ok {
+		if _, valid := raw.(bool); !valid {
+			return errors.New("站内直接兑换开关无效")
+		}
+	}
+	if raw, ok := updates["redeem_product_hint"]; ok {
+		value, valid := raw.(string)
+		if !valid {
+			return errors.New("站内兑换商品类型无效")
+		}
+		hint, okHint := normalizeRedeemProductHint(value)
+		if !okHint {
+			return errors.New("站内兑换商品类型无效")
+		}
+		updates["redeem_product_hint"] = hint
+	}
 	for _, key := range []string{"price_cents", "cost_cents", "original_price_cents"} {
 		if value, ok := updates[key]; ok {
 			var number float64
@@ -75,6 +91,17 @@ func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
 		}
 		if mode, ok := updates["delivery_mode"]; ok && p.SupplySource == "upstream" && mode != model.DeliveryAuto {
 			return errors.New("请先停用上游映射，再调整为手工发货")
+		}
+		finalMode := p.DeliveryMode
+		if mode, ok := updates["delivery_mode"].(string); ok {
+			finalMode = mode
+		}
+		finalDirect := p.DirectRedeem
+		if direct, ok := updates["direct_redeem"].(bool); ok {
+			finalDirect = direct
+		}
+		if finalDirect && finalMode == model.DeliveryManual {
+			return errors.New("手工发货商品不支持开启站内自动兑换")
 		}
 		return tx.Model(&p).Updates(updates).Error
 	})

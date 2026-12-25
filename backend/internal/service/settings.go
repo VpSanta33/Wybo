@@ -17,6 +17,7 @@ var allowedSettings = map[string]bool{
 	"site_name": true, "site_brand": true, "site_seo_title": true, "site_logo": true, "site_favicon": true, "site_footer": true, "site_desc": true, "announcement": true,
 	"customer_service": true, "support_qq_group": true, "support_qq": true, "support_telegram": true, "support_whatsapp": true,
 	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true,
+	"cdk_redeem_mode": true, "cdk_redeem_base_url": true, "cdk_reminder_enabled": true, "cdk_reminder_delay_minutes": true, "zovocard_api_key": true,
 	"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret_key": true,
 	"backup_retention_days": true, "runtime_alert_email": true, "stock_threshold": true, "stock_alert_email": true, "backup_interval_hours": true, "reconcile_enabled": true,
 	"resend_enabled": true, "resend_api_key": true, "resend_from": true,
@@ -86,6 +87,10 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["pay_notify_base"] = s.setting("pay_notify_base", s.cfg.Pay.NotifyBase)
 	m["pay_return_url"] = s.setting("pay_return_url", s.cfg.Pay.ReturnURL)
 	m["default_redeem_url"] = s.setting("default_redeem_url", defaultRedeemURL)
+	m["cdk_redeem_mode"] = s.setting("cdk_redeem_mode", defaultCDKRedeemMode)
+	m["cdk_redeem_base_url"] = s.setting("cdk_redeem_base_url", defaultCDKRedeemBaseURL)
+	m["cdk_reminder_enabled"] = s.setting("cdk_reminder_enabled", "true")
+	m["cdk_reminder_delay_minutes"] = s.setting("cdk_reminder_delay_minutes", "15")
 	return m, nil
 }
 func (s *Service) UpdateSettings(values map[string]string) error {
@@ -135,10 +140,27 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		if (k == "turnstile_enabled" || k == "station_apply_enabled") && v != "true" && v != "false" {
 			return errors.New("人机验证开关无效")
 		}
+		if k == "cdk_redeem_mode" && v != "" && v != "self_hosted" && v != "zovocard" {
+			return errors.New("站内代充模式仅支持自托管站 (self_hosted) 或 ZovoCard 直连 (zovocard)")
+		}
+		if k == "cdk_reminder_enabled" && v != "true" && v != "false" {
+			return errors.New("未兑换邮件提醒开关无效")
+		}
+		if k == "cdk_reminder_delay_minutes" {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 5 || n > 1440 {
+				return errors.New("未兑换提醒延迟须在 5–1440 分钟之间")
+			}
+		}
+		if k == "zovocard_api_key" && v != "" && v != maskedSecret {
+			if len(v) > 256 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("ZovoCard API Key 格式无效")
+			}
+		}
 		if len(v) > 4096 {
 			return errors.New("设置内容过长")
 		}
-		if (k == "default_redeem_url" || k == "site_url" || k == "order_webhook_url" || k == "pay_notify_base" || k == "pay_return_url") && v != "" && !validHTTPURL(v) {
+		if (k == "default_redeem_url" || k == "cdk_redeem_base_url" || k == "site_url" || k == "order_webhook_url" || k == "pay_notify_base" || k == "pay_return_url") && v != "" && !validHTTPURL(v) {
 			return errors.New("请填写有效的 HTTP(S) 地址")
 		}
 		if (k == "resend_from" || k == "order_notify_email") && v != "" {

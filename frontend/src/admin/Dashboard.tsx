@@ -238,7 +238,7 @@ export default function Dashboard({ base }: { base: string }) {
             {chart === "sales" ? (
               <>
                 <span>
-                  <i style={{ background: "var(--a-ink)" }} />
+                  <i style={{ background: "var(--a-blue)" }} />
                   成交收入
                 </span>
                 <span>
@@ -249,7 +249,7 @@ export default function Dashboard({ base }: { base: string }) {
             ) : (
               <>
                 <span>
-                  <i style={{ background: "var(--a-ink)" }} />
+                  <i style={{ background: "var(--a-blue)" }} />
                   浏览量 PV
                 </span>
                 <span>
@@ -268,13 +268,13 @@ export default function Dashboard({ base }: { base: string }) {
                 >
                   <defs>
                     <linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--a-ink)" stopOpacity={0.22} />
-                      <stop offset="100%" stopColor="var(--a-ink)" stopOpacity={0} />
+                      <stop offset="0%" stopColor="#2563eb" stopOpacity={0.18} />
+                      <stop offset="100%" stopColor="#2563eb" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid
                     vertical={false}
-                    stroke="var(--a-border)"
+                    stroke="rgba(15, 23, 42, 0.07)"
                     strokeDasharray="4 4"
                   />
                   <XAxis
@@ -282,7 +282,7 @@ export default function Dashboard({ base }: { base: string }) {
                     tickFormatter={(v) => String(v).slice(5).replace("-", "/")}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: "var(--a-muted)", fontSize: 11 }}
+                    tick={{ fill: "#64748b", fontSize: 11 }}
                     minTickGap={24}
                   />
                   <YAxis
@@ -290,9 +290,14 @@ export default function Dashboard({ base }: { base: string }) {
                     tickFormatter={(v) => `¥${v / 100}`}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: "var(--a-muted)", fontSize: 11 }}
+                    tick={{ fill: "#64748b", fontSize: 11 }}
                   />
                   <Tooltip
+                    contentStyle={{
+                      borderRadius: 14,
+                      border: "1px solid rgba(15, 23, 42, 0.08)",
+                      boxShadow: "0 12px 28px -8px rgba(15, 23, 42, 0.14)",
+                    }}
                     formatter={(v, name) => [
                       yuan(Number(v)),
                       name === "revenue_cents" ? "成交收入" : "经营净利润",
@@ -302,16 +307,16 @@ export default function Dashboard({ base }: { base: string }) {
                   <Area
                     type="monotone"
                     dataKey="revenue_cents"
-                    stroke="var(--a-ink)"
-                    strokeWidth={2.5}
+                    stroke="#2563eb"
+                    strokeWidth={2.4}
                     fill="url(#incomeFill)"
                     isAnimationActive={false}
                   />
                   <Area
                     type="monotone"
                     dataKey="net_profit_cents"
-                    stroke="var(--a-green)"
-                    strokeWidth={2}
+                    stroke="#059669"
+                    strokeWidth={2.2}
                     fill="transparent"
                     isAnimationActive={false}
                   />
@@ -323,7 +328,7 @@ export default function Dashboard({ base }: { base: string }) {
                 >
                   <CartesianGrid
                     vertical={false}
-                    stroke="var(--a-border)"
+                    stroke="rgba(15, 23, 42, 0.07)"
                     strokeDasharray="4 4"
                   />
                   <XAxis
@@ -331,16 +336,21 @@ export default function Dashboard({ base }: { base: string }) {
                     tickFormatter={(v) => String(v).slice(5).replace("-", "/")}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: "var(--a-muted)", fontSize: 11 }}
+                    tick={{ fill: "#64748b", fontSize: 11 }}
                     minTickGap={24}
                   />
                   <YAxis
                     allowDecimals={false}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: "var(--a-muted)", fontSize: 11 }}
+                    tick={{ fill: "#64748b", fontSize: 11 }}
                   />
                   <Tooltip
+                    contentStyle={{
+                      borderRadius: 14,
+                      border: "1px solid rgba(15, 23, 42, 0.08)",
+                      boxShadow: "0 12px 28px -8px rgba(15, 23, 42, 0.14)",
+                    }}
                     formatter={(v, name) => [
                       Number(v),
                       name === "pv" ? "浏览量 PV" : "访问人数 UV",
@@ -348,16 +358,15 @@ export default function Dashboard({ base }: { base: string }) {
                   />
                   <Bar
                     dataKey="pv"
-                    fill="var(--a-ink)"
-                    radius={[4, 4, 0, 0]}
+                    fill="#2563eb"
+                    radius={[6, 6, 0, 0]}
                     maxBarSize={20}
                     isAnimationActive={false}
                   />
                   <Bar
                     dataKey="uv"
-                    fill="var(--a-mint)"
-                    stroke="var(--a-green)"
-                    radius={[4, 4, 0, 0]}
+                    fill="#10b981"
+                    radius={[6, 6, 0, 0]}
                     maxBarSize={20}
                     isAnimationActive={false}
                   />

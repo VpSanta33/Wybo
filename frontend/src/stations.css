@@ -620,31 +620,45 @@
   }
 }
 
-/* === 泡泡铺 Popo 海边海獭小店主题（分站后台与分站申请流程） === */
+/* === 清透数字买手店风格主题（分站后台与分站申请流程） === */
 .station-shell,
 .station-public {
-  background: var(--a-bg, #fffcf3);
-  color: var(--a-ink, #243d3b);
+  background-color: var(--a-bg, #f7f8fc);
+  background-image:
+    radial-gradient(
+      ellipse 60% 34% at 18% -4%,
+      rgba(125, 211, 252, 0.16),
+      transparent 64%
+    ),
+    radial-gradient(
+      ellipse 50% 32% at 88% -2%,
+      rgba(253, 186, 140, 0.14),
+      transparent 62%
+    );
+  background-repeat: no-repeat;
+  color: var(--a-ink, #111827);
 }
 .station-header {
-  background: var(--a-bg, #fffcf3);
-  border-bottom: 2px solid var(--a-ink, #243d3b);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-bottom: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
 }
 .station-brand {
-  color: var(--a-ink, #243d3b);
+  color: var(--a-ink, #111827);
 }
 .station-brand > svg,
 .station-brand > img {
-  color: var(--a-ink, #243d3b);
-  background: var(--a-surface, #ffffff);
-  padding: 4px;
-  border: 1.5px solid var(--a-ink, #243d3b);
-  border-radius: 10px;
-  box-shadow: 2px 2px 0 var(--a-mint, #9dddc5);
+  color: var(--a-ink, #111827);
+  background: #ffffff;
+  padding: 3px;
+  border: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
+  border-radius: 12px;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
 }
 .station-brand strong {
-  color: var(--a-ink, #243d3b);
-  font-weight: 750;
+  color: var(--a-ink, #111827);
+  font-weight: 700;
 }
 .station-brand small,
 .station-note,
@@ -657,195 +671,200 @@
 .station-empty,
 .station-admin-card p,
 .station-root-status p {
-  color: var(--a-muted, #536e6b);
+  color: var(--a-muted, #64748b);
 }
 .station-price strong {
-  color: var(--a-ink, #243d3b);
+  color: var(--a-ink, #111827);
   font-variant-numeric: tabular-nums;
 }
 .station-nav a,
 .station-tabs button {
-  border: 2px solid var(--a-ink, #243d3b);
-  border-radius: 10px;
-  background: var(--a-surface, #ffffff);
-  color: var(--a-ink, #243d3b);
-  font-weight: 600;
-  box-shadow: 2px 2px 0 rgba(36, 61, 59, 0.16);
-  transition:
-    background-color 0.14s,
-    box-shadow 0.14s,
-    transform 0.14s;
+  border: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #4b5563;
+  font-weight: 500;
+  box-shadow: none;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .station-nav a:hover,
 .station-tabs button:hover {
-  background: var(--a-butter-soft, #fff6dc);
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
+  background: #ffffff;
+  color: var(--a-ink, #111827);
+  border-color: var(--a-border-strong, rgba(15, 23, 42, 0.14));
 }
 .station-nav a.active,
 .station-tabs button[aria-pressed="true"] {
-  background: var(--a-mint, #9dddc5);
-  color: var(--a-ink, #243d3b);
-  border-color: var(--a-ink, #243d3b);
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
-  font-weight: 700;
+  background: var(--a-ink, #111827);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.32);
+  font-weight: 600;
 }
 .station-product,
 .station-admin-card,
 .station-root-status,
 .station-ticket {
-  border: 2px solid var(--a-ink, #243d3b);
-  border-radius: 12px;
-  background: var(--a-surface, #ffffff);
-  box-shadow: var(--a-shadow-md, 3px 3px 0 #243d3b);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: 22px;
+  background: #ffffff;
+  box-shadow: var(
+    --a-shadow-md,
+    0 2px 6px rgba(15, 23, 42, 0.028),
+    0 14px 34px -14px rgba(15, 23, 42, 0.075)
+  );
 }
 .station-product h3,
 .station-admin-card h3,
 .station-root-status strong,
 .station-ticket strong {
-  color: var(--a-ink, #243d3b);
+  color: var(--a-ink, #111827);
   font-weight: 700;
 }
 .station-ticket {
   transition:
-    background-color 0.14s,
-    box-shadow 0.14s;
+    transform 0.22s ease,
+    box-shadow 0.22s ease;
 }
 .station-ticket:hover {
-  background: var(--a-butter-soft, #fff6dc);
-  box-shadow: var(--a-shadow-lg, 4px 4px 0 #243d3b);
+  transform: translateY(-2px);
+  box-shadow: var(--a-shadow-lg, 0 24px 48px -18px rgba(15, 23, 42, 0.14));
 }
 .station-message {
-  border-bottom: 1.5px dashed var(--a-border, #d6dfd8);
+  border-bottom: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
 }
 .station-check {
-  color: var(--a-ink, #243d3b);
-  font-weight: 550;
+  color: var(--a-ink, #111827);
+  font-weight: 500;
 }
 .station-check input {
-  accent-color: var(--a-ink, #243d3b);
+  accent-color: var(--a-ink, #111827);
 }
 .station-upload {
-  background: var(--a-bg, #fffcf3);
-  border: 1.5px dashed var(--a-ink, #243d3b);
-  border-radius: 10px;
+  background: var(--a-surface-warm, #f3f5fa);
+  border: 1px dashed var(--a-border-strong, rgba(15, 23, 42, 0.16));
+  border-radius: 16px;
 }
 .station-upload img,
 .station-upload svg {
-  background: var(--a-surface, #ffffff);
+  background: #ffffff;
   padding: 4px;
-  border: 1.5px solid var(--a-ink, #243d3b);
-  border-radius: 8px;
+  border: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
+  border-radius: 10px;
 }
 .station-invite {
-  background: var(--a-butter-soft, #fff6dc);
-  border: 1.5px solid var(--a-ink, #243d3b);
-  border-radius: 10px;
-  color: var(--a-ink, #243d3b);
+  background: var(--a-surface-warm, #f3f5fa);
+  border: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
+  border-radius: 14px;
+  color: var(--a-ink, #111827);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .station-login {
-  background: var(--a-surface, #ffffff);
-  border: 2px solid var(--a-ink, #243d3b);
-  border-radius: 16px;
-  box-shadow: var(--a-shadow-lg, 4px 4px 0 #243d3b);
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: 28px;
+  box-shadow: var(--a-shadow-lg, 0 26px 52px -18px rgba(15, 23, 42, 0.14));
 }
 .station-login > svg,
 .station-login > img {
-  padding: 5px;
-  background: var(--a-butter, #ffe39a);
-  border: 1.5px solid var(--a-ink, #243d3b);
-  border-radius: 12px;
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
-  color: var(--a-ink, #243d3b);
+  padding: 6px;
+  background: var(--a-surface-warm, #f3f5fa);
+  border: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
+  border-radius: 14px;
+  box-shadow: none;
+  color: var(--a-ink, #111827);
 }
 .station-login h1 {
-  color: var(--a-ink, #243d3b);
-  font-weight: 750;
+  color: var(--a-ink, #111827);
+  font-weight: 700;
 }
 
 /* 分站申请流程（公共申请页） */
 .station-public-header {
-  border-bottom: 1.5px dashed var(--a-border, #d6dfd8);
+  border-bottom: 1px solid var(--a-border, rgba(15, 23, 42, 0.08));
 }
 .station-kicker {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 13px;
-  border: 1.5px solid var(--a-ink, #243d3b);
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.92);
   border-radius: 999px;
-  background: var(--a-butter, #ffe39a);
-  color: var(--a-ink, #243d3b);
+  background: rgba(255, 255, 255, 0.84);
+  color: var(--a-blue, #2563eb);
   font-size: 13px;
-  font-weight: 700;
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
+  font-weight: 600;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 .station-application-intro h1 {
-  color: var(--a-ink, #243d3b);
-  font-weight: 800;
+  color: var(--a-ink, #111827);
+  font-weight: 700;
+  letter-spacing: -0.025em;
 }
 .station-application-intro > p {
-  color: #415e5b;
+  color: #4b5563;
 }
 .station-application-intro li:before {
   width: 32px;
   height: 32px;
-  border: 2px solid var(--a-ink, #243d3b);
-  background: var(--a-mint, #9dddc5);
-  color: var(--a-ink, #243d3b);
-  font-weight: 750;
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
+  border: 0;
+  background: #eff6ff;
+  color: #2563eb;
+  font-weight: 700;
+  box-shadow: none;
 }
 .station-application-intro li:nth-child(2):before {
-  background: var(--a-butter, #ffe39a);
+  background: #ecfdf5;
+  color: #059669;
 }
 .station-application-intro li:nth-child(3):before {
-  background: var(--a-coral, #ff996d);
+  background: #f5f3ff;
+  color: #7c3aed;
 }
 .station-application-intro li strong {
-  color: var(--a-ink, #243d3b);
-  font-weight: 700;
+  color: var(--a-ink, #111827);
+  font-weight: 650;
 }
 .station-application-intro li span {
-  color: var(--a-muted, #536e6b);
+  color: var(--a-muted, #64748b);
 }
 .station-trust {
-  border: 1.5px solid var(--a-ink, #243d3b);
-  border-radius: 12px;
-  padding: 15px 17px;
-  background: var(--a-mint-soft, #e6f6ef);
-  color: var(--a-ink, #243d3b);
-  box-shadow: var(--a-shadow-sm, 2px 2px 0 #243d3b);
+  border: 1px solid rgba(5, 150, 105, 0.16);
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: rgba(236, 253, 245, 0.8);
+  color: var(--a-ink, #111827);
+  box-shadow: none;
 }
 .station-trust svg {
-  color: var(--a-green, #1e7a61);
+  color: var(--a-green, #059669);
 }
 .station-application-form {
-  background: var(--a-surface, #ffffff);
-  border: 2px solid var(--a-ink, #243d3b);
-  border-radius: 16px;
-  box-shadow: 5px 5px 0 var(--a-ink, #243d3b);
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: 28px;
+  box-shadow: var(--a-shadow-lg, 0 26px 52px -18px rgba(15, 23, 42, 0.14));
 }
 .station-application-form h2 {
-  color: var(--a-ink, #243d3b);
-  font-weight: 750;
+  color: var(--a-ink, #111827);
+  font-weight: 700;
 }
 .station-application-form > p {
-  color: var(--a-muted, #536e6b);
+  color: var(--a-muted, #64748b);
 }
 .station-success {
-  color: var(--a-ink, #243d3b);
+  color: var(--a-ink, #111827);
 }
 .station-success > svg {
-  color: var(--a-green, #1e7a61);
+  color: var(--a-green, #059669);
 }
 .station-success p {
-  color: var(--a-muted, #536e6b);
+  color: var(--a-muted, #64748b);
 }
 .station-shell a:focus-visible,
 .station-tabs button:focus-visible,
 .station-public a:focus-visible {
-  outline: 2.5px solid var(--a-ink, #243d3b);
+  outline: 2.5px solid var(--a-blue, #2563eb);
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {

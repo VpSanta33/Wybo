@@ -326,11 +326,35 @@ function Login({ onLogin }: { onLogin: () => void }) {
         返回商店
       </Link>
       <div className="a-login-art">
-        <img src="/images/island-shop.webp" width="1134" height="756" alt="" loading="lazy" />
         <div className="a-login-caption">
+          <span className="a-login-kicker">
+            <Store size={14} aria-hidden="true" />
+            {site.site_brand || "WORKBENCH"} · 商家工作台
+          </span>
           <h1>{site.site_name}</h1>
-          <p>商家工作台 · 商品、库存与订单管理</p>
+          <p>商品定价、自动发卡库存、收银对账与实时经营洞察，集中于同一处清透工作台。</p>
         </div>
+        <div className="a-login-hero-stage" aria-hidden="true">
+          <span className="a-login-ring outer" />
+          <span className="a-login-ring" />
+          <div className="a-login-medallion">
+            <SiteLogo url={site.site_logo} />
+          </div>
+        </div>
+        <ul className="a-login-pillars">
+          <li>
+            <BarChart3 size={16} aria-hidden="true" />
+            实时收入、净利润与访客转化趋势
+          </li>
+          <li>
+            <CreditCard size={16} aria-hidden="true" />
+            多渠道支付管理、自动发卡与售后工单
+          </li>
+          <li>
+            <ShieldCheck size={16} aria-hidden="true" />
+            细粒度团队权限、两步验证与操作审计
+          </li>
+        </ul>
       </div>
       <section className="a-login-card">
         <span className="a-login-mark">

@@ -18,6 +18,7 @@ type Service struct {
 	logger        *zap.Logger
 	mailer        *mail.Mailer
 	turnstileHTTP *http.Client
+	cdkHTTP       *http.Client
 }
 
 // New 构造业务层

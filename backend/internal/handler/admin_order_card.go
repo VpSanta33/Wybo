@@ -133,5 +133,6 @@ func (h *Handler) AdminOrderDetail(c *gin.Context) {
 		response.Error(c, 500, "查询失败")
 		return
 	}
-	response.OK(c, gin.H{"order": publicAdminOrder(*order, c.GetString("admin_role")), "items": items, "cards": redactCards(cards)})
+	cardRedemptions, _ := h.svc.OrderCardRedemptions(order.ID, true)
+	response.OK(c, gin.H{"order": publicAdminOrder(*order, c.GetString("admin_role")), "items": items, "cards": redactCards(cards), "card_redemptions": cardRedemptions})
 }

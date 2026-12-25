@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { ShopOrder } from "./api";
 import { OrderSummary, PaymentAction } from "./components";
+import InSiteRedemption from "./InSiteRedemption";
 import SupportTickets from "./SupportTickets";
 
 function redeemLink(value: string) {
@@ -44,52 +45,74 @@ export default function OrderResult({
   const upgraded = order.after_sales?.some(
     (v) => v.kind === "upgrade" && v.status === "completed",
   );
+  const directRedeemList = (order.card_redemptions || []).filter(
+    (r) => r.direct_redeem,
+  );
+  const allDirectRedeem =
+    directRedeemList.length > 0 &&
+    !!order.cards?.length &&
+    directRedeemList.length === order.cards.length;
+
+  const cardsBlock = (
+    <div className="delivered-cards">
+      <h3>
+        {manual ? "你的商品 / 发货内容" : "你的卡密"}{" "}
+        <span>点击右侧复制</span>
+      </h3>
+      {order.cards?.length ? (
+        <div className="delivered-card-list">
+          {order.cards.map((card, index) => (
+            <div className="delivered-card" key={card.id ?? index}>
+              <code>
+                {card.code}
+                {card.secret ? `\n密码：${card.secret}` : ""}
+              </code>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() =>
+                  onCopy(
+                    `${card.code}${card.secret ? `\n${card.secret}` : ""}`,
+                  )
+                }
+                aria-label={
+                  manual
+                    ? `复制第${index + 1}份发货内容`
+                    : `复制第${index + 1}张卡密`
+                }
+              >
+                <Copy size={17} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p>
+          {upgraded
+            ? "原卡已升级，请查看补差订单获取新卡密。"
+            : "卡密正在准备中，请稍后刷新订单状态。"}
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <>
       <OrderSummary order={order} onCopy={onCopy} compact />
       {order.status === "completed" && (
         <>
-          <div className="delivered-cards">
-            <h3>
-              {manual ? "你的商品 / 发货内容" : "你的卡密"}{" "}
-              <span>点击右侧复制</span>
-            </h3>
-            {order.cards?.length ? (
-              <div className="delivered-card-list">
-                {order.cards.map((card, index) => (
-                  <div className="delivered-card" key={index}>
-                    <code>
-                      {card.code}
-                      {card.secret ? `\n密码：${card.secret}` : ""}
-                    </code>
-                    <button
-                      className="icon-button"
-                      type="button"
-                      onClick={() =>
-                        onCopy(
-                          `${card.code}${card.secret ? `\n${card.secret}` : ""}`,
-                        )
-                      }
-                      aria-label={
-                        manual
-                          ? `复制第${index + 1}份发货内容`
-                          : `复制第${index + 1}张卡密`
-                      }
-                    >
-                      <Copy size={17} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p>
-                {upgraded
-                  ? "原卡已升级，请查看补差订单获取新卡密。"
-                  : "卡密正在准备中，请稍后刷新订单状态。"}
-              </p>
-            )}
-          </div>
-          {!!order.cards?.length && (
+          {directRedeemList.length > 0 && (
+            <InSiteRedemption order={order} onSyncOrder={onRefresh} />
+          )}
+          {allDirectRedeem ? (
+            <details className="raw-cards-drawer">
+              <summary>查看原始卡密凭证（备用 / 手动兑换）</summary>
+              <div className="raw-cards-drawer-body">{cardsBlock}</div>
+            </details>
+          ) : (
+            cardsBlock
+          )}
+          {!!order.cards?.length && !allDirectRedeem && (
             <section className="redemption-section" aria-label="兑换与使用">
               <h3>下一步：兑换与使用</h3>
               <p>

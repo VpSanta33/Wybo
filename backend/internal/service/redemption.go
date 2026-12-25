@@ -1,0 +1,1119 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/wybo/backend/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// CardRedemptionView is the safe customer/admin representation of a card's in-site redemption state.
+type CardRedemptionView struct {
+	CardID                 uint            `json:"card_id"`
+	ProductID              uint            `json:"product_id"`
+	ProductName            string          `json:"product_name"`
+	DirectRedeem           bool            `json:"direct_redeem"`
+	ProductType            string          `json:"product_type"`
+	PlanKey                string          `json:"plan_key"`
+	PlanFlow               string          `json:"plan_flow"`
+	SupportsPreflight      bool            `json:"supports_preflight"`
+	RequiresPreflightToken bool            `json:"requires_preflight_token"`
+	Status                 string          `json:"status"`
+	Stage                  string          `json:"stage"`
+	CDKStatus              string          `json:"cdk_status"`
+	CanResubmit            bool            `json:"can_resubmit"`
+	InProgress             bool            `json:"in_progress"`
+	Succeeded              bool            `json:"succeeded"`
+	NeedsCaptcha           bool            `json:"needs_captcha"`
+	AccountEmailMasked     string          `json:"account_email_masked"`
+	CardLastFour           string          `json:"card_last_four"`
+	RenewalStatus          string          `json:"renewal_status"`
+	LastMessage            string          `json:"last_message"`
+	LastErrorCode          string          `json:"last_error_code"`
+	Events                 []cdkOrderEvent `json:"events"`
+	CaptchaKind            string          `json:"captcha_kind"`
+	CaptchaState           string          `json:"captcha_state"`
+	CaptchaExpiresAt       *time.Time      `json:"captcha_expires_at,omitempty"`
+	TokenExpiresAt         *time.Time      `json:"token_expires_at,omitempty"`
+	RemoteOrderID          int64           `json:"remote_order_id,omitempty"`
+	AttemptNo              int             `json:"attempt_no"`
+	CompletedAt            *time.Time      `json:"completed_at,omitempty"`
+	LastSyncedAt           *time.Time      `json:"last_synced_at,omitempty"`
+}
+
+type RedeemPreviewResult struct {
+	Redemption      CardRedemptionView `json:"redemption"`
+	FundingCapMinor int64              `json:"funding_cap_minor,omitempty"`
+	AlreadyActive   bool               `json:"already_active"`
+}
+
+type RedeemPreflightResult struct {
+	PreflightToken               string     `json:"preflight_token,omitempty"`
+	PreflightExpiresAt           *time.Time `json:"preflight_expires_at,omitempty"`
+	PreflightSkipped             bool       `json:"preflight_skipped"`
+	SupportsPreflight            bool       `json:"supports_preflight"`
+	RequiresPreflightToken       bool       `json:"requires_preflight_token"`
+	Eligible                     bool       `json:"eligible"`
+	AccountEmailMasked           string     `json:"account_email_masked"`
+	CurrentPlan                  string     `json:"current_plan"`
+	SubscriptionStatus           string     `json:"subscription_status"`
+	SubscriptionRecoveryRequired bool       `json:"subscription_recovery_required"`
+	RecoveryMessage              string     `json:"recovery_message"`
+	Warnings                     []string   `json:"warnings"`
+	Message                      string     `json:"message"`
+}
+
+type RedeemRecoverResult struct {
+	Status    string                 `json:"status"`
+	Message   string                 `json:"message"`
+	Preflight *RedeemPreflightResult `json:"preflight,omitempty"`
+}
+
+type RedeemCaptchaParamsResult struct {
+	PaymentIntentID string `json:"payment_intent_id"`
+	PublishableKey  string `json:"publishable_key"`
+	ClientSecret    string `json:"client_secret"`
+	Last4           string `json:"last4"`
+	ExpiresAtMS     int64  `json:"expires_at_ms"`
+}
+
+type RedeemCaptchaCompleteResult struct {
+	Status       string             `json:"status"`
+	Stage        string             `json:"stage"`
+	Granted      bool               `json:"granted"`
+	RetryAllowed bool               `json:"retry_allowed"`
+	AttemptsLeft int                `json:"attempts_left"`
+	Exhausted    bool               `json:"exhausted"`
+	Expired      bool               `json:"expired"`
+	UserMessage  string             `json:"user_message"`
+	Redemption   CardRedemptionView `json:"redemption"`
+}
+
+func randomDeviceID() string {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	return "wybo-dev-" + hex.EncodeToString(buf)
+}
+
+func needsNativeCaptcha(status, stage, captchaKind string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	st := strings.ToLower(strings.TrimSpace(stage))
+	ck := strings.ToLower(strings.TrimSpace(captchaKind))
+	return (s == "pending" || s == "requires_action") && (st == "native_captcha" || ck == "stripe_3ds")
+}
+
+func buildCardRedemptionView(card model.Card, product *model.Product, rec *model.CardRedemption, includeAdmin bool) CardRedemptionView {
+	productName := ""
+	productHint := ""
+	directRedeem := false
+	if product != nil {
+		productName = product.Name
+		productHint = product.RedeemProductHint
+		directRedeem = product.DirectRedeem
+	}
+	v := CardRedemptionView{
+		CardID:       card.ID,
+		ProductID:    card.ProductID,
+		ProductName:  productName,
+		DirectRedeem: directRedeem,
+		Status:       "unredeemed",
+		CDKStatus:    "unused",
+		CanResubmit:  true,
+		AttemptNo:    1,
+		Events:       []cdkOrderEvent{},
+	}
+	if rec != nil {
+		v.ProductType = rec.ProductType
+		v.PlanKey = rec.PlanKey
+		v.PlanFlow = rec.PlanFlow
+		v.Status = firstNonEmpty(rec.Status, "unredeemed")
+		v.Stage = rec.Stage
+		v.CDKStatus = rec.CDKStatus
+		v.CanResubmit = rec.CanResubmit
+		v.AccountEmailMasked = rec.AccountEmailMasked
+		v.CardLastFour = rec.CardLastFour
+		v.RenewalStatus = rec.RenewalStatus
+		v.LastMessage = rec.LastMessage
+		v.LastErrorCode = rec.LastErrorCode
+		v.CaptchaKind = rec.CaptchaKind
+		v.CaptchaState = rec.CaptchaState
+		v.CaptchaExpiresAt = rec.CaptchaExpiresAt
+		v.TokenExpiresAt = rec.TokenExpiresAt
+		v.AttemptNo = rec.AttemptNo
+		v.CompletedAt = rec.CompletedAt
+		v.LastSyncedAt = rec.LastSyncedAt
+		if includeAdmin {
+			v.RemoteOrderID = rec.RemoteOrderID
+		}
+		if rec.EventsJSON != "" {
+			var evs []cdkOrderEvent
+			if json.Unmarshal([]byte(rec.EventsJSON), &evs) == nil && evs != nil {
+				v.Events = evs
+			}
+		}
+	}
+	if v.ProductType == "" {
+		v.ProductType = inferProductType(productHint, "", v.PlanKey, productName)
+	}
+	v.SupportsPreflight, v.RequiresPreflightToken = productPreflightMode(v.ProductType)
+	v.InProgress = isRedemptionInProgress(v.Status, v.Stage)
+	v.Succeeded = isRedemptionSucceeded(v.Status) || strings.EqualFold(v.CDKStatus, "used") || strings.EqualFold(v.CDKStatus, "consumed")
+	if v.Succeeded {
+		v.InProgress = false
+		v.CanResubmit = false
+	}
+	v.NeedsCaptcha = needsNativeCaptcha(v.Status, v.Stage, v.CaptchaKind)
+	return v
+}
+
+// OrderCardRedemptions returns per-card redemption state views for an order.
+func (s *Service) OrderCardRedemptions(orderID uint, includeAdmin bool) ([]CardRedemptionView, error) {
+	cards, err := s.OrderCards(orderID)
+	if err != nil {
+		return nil, err
+	}
+	if len(cards) == 0 {
+		return []CardRedemptionView{}, nil
+	}
+	productIDs := make([]uint, 0, len(cards))
+	cardIDs := make([]uint, 0, len(cards))
+	seenProd := map[uint]bool{}
+	for _, c := range cards {
+		cardIDs = append(cardIDs, c.ID)
+		if !seenProd[c.ProductID] {
+			seenProd[c.ProductID] = true
+			productIDs = append(productIDs, c.ProductID)
+		}
+	}
+	var products []model.Product
+	if err := s.db.Unscoped().Where("id IN ?", productIDs).Find(&products).Error; err != nil {
+		return nil, err
+	}
+	prodByID := map[uint]*model.Product{}
+	for i := range products {
+		prodByID[products[i].ID] = &products[i]
+	}
+	var recs []model.CardRedemption
+	if s.db.Migrator().HasTable(&model.CardRedemption{}) {
+		if err := s.db.Where("card_id IN ?", cardIDs).Find(&recs).Error; err != nil {
+			return nil, err
+		}
+	}
+	recByCard := map[uint]*model.CardRedemption{}
+	for i := range recs {
+		recByCard[recs[i].CardID] = &recs[i]
+	}
+	out := make([]CardRedemptionView, 0, len(cards))
+	for _, c := range cards {
+		p := prodByID[c.ProductID]
+		rec := recByCard[c.ID]
+		if (p != nil && p.DirectRedeem) || rec != nil {
+			out = append(out, buildCardRedemptionView(c, p, rec, includeAdmin))
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) loadCustomerRedeemTarget(orderNo, contact string, cardID uint) (*model.Order, *model.Card, *model.Product, error) {
+	orderNo = strings.TrimSpace(orderNo)
+	contact = strings.TrimSpace(contact)
+	if orderNo == "" || contact == "" || cardID == 0 {
+		return nil, nil, nil, ErrOrderNotFound
+	}
+	order, err := s.GetOrder(orderNo)
+	if err != nil || order.Contact != contact {
+		return nil, nil, nil, ErrOrderNotFound
+	}
+	if order.Status != model.OrderCompleted || order.RefundedCents > 0 {
+		return nil, nil, nil, errors.New("当前订单状态不支持站内兑换")
+	}
+	var card model.Card
+	if err := s.db.Where("id = ? AND order_id = ? AND status = ?", cardID, order.ID, model.CardSold).First(&card).Error; err != nil {
+		return nil, nil, nil, errors.New("未找到该订单下的有效卡密")
+	}
+	var product model.Product
+	if err := s.db.Unscoped().First(&product, card.ProductID).Error; err != nil {
+		return nil, nil, nil, ErrProductNotFound
+	}
+	if !product.DirectRedeem {
+		return nil, nil, nil, errors.New("该商品未开启站内直接兑换")
+	}
+	return order, &card, &product, nil
+}
+
+func (s *Service) ensureCardRedemption(orderID, cardID uint, product *model.Product) (*model.CardRedemption, error) {
+	var rec model.CardRedemption
+	err := s.db.Where("card_id = ?", cardID).First(&rec).Error
+	if err == nil {
+		if rec.DeviceID == "" {
+			rec.DeviceID = randomDeviceID()
+			_ = s.db.Model(&rec).Update("device_id", rec.DeviceID).Error
+		}
+		return &rec, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	rec = model.CardRedemption{
+		OrderID:     orderID,
+		CardID:      cardID,
+		DeviceID:    randomDeviceID(),
+		AttemptNo:   1,
+		ProductType: inferProductType(product.RedeemProductHint, "", "", product.Name),
+		Status:      "unredeemed",
+		CDKStatus:   "unused",
+		CanResubmit: true,
+	}
+	if err := s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "card_id"}}, DoNothing: true}).Create(&rec).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.Where("card_id = ?", cardID).First(&rec).Error; err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact string, cardID uint) (*RedeemPreviewResult, error) {
+	order, card, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, card.ID, product)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+
+	// If this card already has an active or completed redemption, sync and return it instead of resetting.
+	if isRedemptionSucceeded(rec.Status) || isRedemptionInProgress(rec.Status, rec.Stage) {
+		view, syncErr := s.syncCardRedemption(ctx, client, card, product, rec, false)
+		if syncErr == nil {
+			return &RedeemPreviewResult{Redemption: view, AlreadyActive: true}, nil
+		}
+		return &RedeemPreviewResult{
+			Redemption:    buildCardRedemptionView(*card, product, rec, false),
+			AlreadyActive: true,
+		}, nil
+	}
+
+	prev, err := client.Preview(ctx, rec.DeviceID, strings.TrimSpace(card.Code))
+	if err != nil {
+		var apiErr *CDKAPIError
+		if errors.As(err, &apiErr) {
+			code := strings.ToUpper(apiErr.ErrorCode)
+			if code == "CDK_ALREADY_USED" || code == "CDK_CONSUMED" || code == "ALREADY_USED" ||
+				code == "CDK_IN_USE" || code == "CDK_PROCESSING" || code == "CDK_RESERVED" || code == "ORDER_IN_PROGRESS" {
+				if view, syncErr := s.syncCardRedemption(ctx, client, card, product, rec, false); syncErr == nil {
+					return &RedeemPreviewResult{Redemption: view, AlreadyActive: true}, nil
+				}
+			}
+			_ = s.db.Model(rec).Updates(map[string]interface{}{
+				"last_error_code": apiErr.ErrorCode,
+				"last_message":    apiErr.SafeMessage,
+			}).Error
+		}
+		return nil, err
+	}
+
+	now := time.Now()
+	expiresAt := parseFlexibleTime(prev.ExpiresAtRaw)
+	if expiresAt == nil {
+		ttl := time.Duration(prev.ExpiresIn) * time.Second
+		if ttl <= 0 {
+			ttl = 15 * time.Minute
+		}
+		t := now.Add(ttl)
+		expiresAt = &t
+	}
+	planKey := firstNonEmpty(prev.PlanKey, prev.Plan)
+	productType := inferProductType(product.RedeemProductHint, firstNonEmpty(prev.ProductType, prev.Product), planKey, firstNonEmpty(prev.PlanFlow, product.Name))
+
+	updates := map[string]interface{}{
+		"redemption_token": prev.RedemptionToken,
+		"token_expires_at": expiresAt,
+		"product_type":     productType,
+		"plan_key":         planKey,
+		"plan_flow":        prev.PlanFlow,
+		"last_error_code":  "",
+		"last_message":     "卡密验证通过，请填写目标账号凭据",
+		"last_synced_at":   now,
+	}
+	if prev.CDKStatus != "" {
+		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(prev.CDKStatus))
+	}
+	if prev.OrderID > 0 {
+		updates["remote_order_id"] = prev.OrderID
+	}
+	if prev.Status != "" && (isRedemptionInProgress(prev.Status, "") || isRedemptionSucceeded(prev.Status)) {
+		updates["status"] = strings.ToLower(strings.TrimSpace(prev.Status))
+	}
+	if err := s.db.Model(rec).Updates(updates).Error; err != nil {
+		return nil, err
+	}
+	_ = s.db.First(rec, rec.ID).Error
+
+	return &RedeemPreviewResult{
+		Redemption:      buildCardRedemptionView(*card, product, rec, false),
+		FundingCapMinor: prev.FundingCapMinor,
+		AlreadyActive:   isRedemptionInProgress(rec.Status, rec.Stage) || isRedemptionSucceeded(rec.Status),
+	}, nil
+}
+
+func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPreflightResult {
+	supports, reqToken := productPreflightMode(productType)
+	eligible := true
+	if pf.Eligible != nil {
+		eligible = *pf.Eligible
+	} else if pf.CanRedeem != nil {
+		eligible = *pf.CanRedeem
+	}
+	if pf.SubscriptionRecoveryRequired {
+		eligible = false
+	}
+	exp := parseFlexibleTime(pf.PreflightExpiresAtRaw)
+	if exp == nil {
+		exp = parseFlexibleTime(pf.ExpiresAtRaw)
+	}
+	warnings := make([]string, 0, len(pf.Warnings))
+	for _, w := range pf.Warnings {
+		if s := sanitizeUpstreamMessage("", w, 200); s != "" {
+			warnings = append(warnings, s)
+		}
+	}
+	msg := ""
+	if pf.Message != "" {
+		msg = sanitizeUpstreamMessage("", pf.Message, 200)
+	}
+	recoveryMsg := ""
+	if pf.RecoveryMessage != "" {
+		recoveryMsg = sanitizeUpstreamMessage("", pf.RecoveryMessage, 200)
+	}
+	return &RedeemPreflightResult{
+		PreflightToken:               pf.PreflightToken,
+		PreflightExpiresAt:           exp,
+		SupportsPreflight:            supports,
+		RequiresPreflightToken:       reqToken && pf.PreflightToken != "",
+		Eligible:                     eligible,
+		AccountEmailMasked:           maskEmail(firstNonEmpty(pf.AccountEmail, pf.Email)),
+		CurrentPlan:                  pf.CurrentPlan,
+		SubscriptionStatus:           pf.SubscriptionStatus,
+		SubscriptionRecoveryRequired: pf.SubscriptionRecoveryRequired,
+		RecoveryMessage:              recoveryMsg,
+		Warnings:                     warnings,
+		Message:                      msg,
+	}
+}
+
+func (s *Service) RedeemPreflight(ctx context.Context, orderNo, contact string, cardID uint, session string) (*RedeemPreflightResult, error) {
+	session = strings.TrimSpace(session)
+	if session == "" || len(session) > 65536 {
+		return nil, errors.New("请填写有效的账号凭据")
+	}
+	order, _, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, cardID, product)
+	if err != nil {
+		return nil, err
+	}
+	if rec.RedemptionToken == "" || (rec.TokenExpiresAt != nil && time.Now().After(*rec.TokenExpiresAt)) {
+		return nil, errors.New("兑换会话已过期，请先重新验码")
+	}
+	supports, _ := productPreflightMode(rec.ProductType)
+	if !supports {
+		return &RedeemPreflightResult{
+			PreflightSkipped:       true,
+			SupportsPreflight:      false,
+			RequiresPreflightToken: false,
+			Eligible:               true,
+			Warnings:               []string{},
+			Message:                "该商品无需安全预检，请直接确认提交充值",
+		}, nil
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	pf, err := client.Preflight(ctx, rec.DeviceID, rec.RedemptionToken, session)
+	if err != nil {
+		var apiErr *CDKAPIError
+		if errors.As(err, &apiErr) && strings.EqualFold(apiErr.ErrorCode, "PREFLIGHT_UNSUPPORTED") {
+			return &RedeemPreflightResult{
+				PreflightSkipped:       true,
+				SupportsPreflight:      false,
+				RequiresPreflightToken: false,
+				Eligible:               true,
+				Warnings:               []string{},
+				Message:                "当前商品无需预检，可直接确认提交充值",
+			}, nil
+		}
+		return nil, err
+	}
+	out := formatPreflightResult(rec.ProductType, pf)
+	if out.AccountEmailMasked != "" {
+		_ = s.db.Model(rec).Update("account_email_masked", out.AccountEmailMasked).Error
+	}
+	return out, nil
+}
+
+func (s *Service) RedeemRecoverSubscription(ctx context.Context, orderNo, contact string, cardID uint, preflightToken string) (*RedeemRecoverResult, error) {
+	preflightToken = strings.TrimSpace(preflightToken)
+	if preflightToken == "" || len(preflightToken) > 1024 {
+		return nil, errors.New("缺少有效的预检凭证，请重新执行安全检查")
+	}
+	order, _, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, cardID, product)
+	if err != nil {
+		return nil, err
+	}
+	if rec.RedemptionToken == "" || (rec.TokenExpiresAt != nil && time.Now().After(*rec.TokenExpiresAt)) {
+		return nil, errors.New("兑换会话已过期，请重新验码后再试")
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.RecoverSubscription(ctx, rec.DeviceID, rec.RedemptionToken, preflightToken)
+	if err != nil {
+		return nil, err
+	}
+	out := &RedeemRecoverResult{
+		Status:  resp.Status,
+		Message: sanitizeUpstreamMessage("", resp.Message, 200),
+	}
+	if resp.Preflight != nil {
+		out.Preflight = formatPreflightResult(rec.ProductType, resp.Preflight)
+	}
+	return out, nil
+}
+
+func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, cardID uint, preflightToken, session string) (*CardRedemptionView, error) {
+	preflightToken = strings.TrimSpace(preflightToken)
+	session = strings.TrimSpace(session)
+
+	order, card, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, card.ID, product)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		prevStatus      string
+		deviceID        string
+		redemptionToken string
+		clientReqID     string
+		productType     string
+		alreadyDone     bool
+	)
+
+	// Acquire row lock briefly to enforce single-flight and idempotent ClientRequestID persistence.
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		var cur model.CardRedemption
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, rec.ID).Error; err != nil {
+			return err
+		}
+		if isRedemptionSucceeded(cur.Status) || strings.EqualFold(cur.CDKStatus, "used") || strings.EqualFold(cur.CDKStatus, "consumed") {
+			alreadyDone = true
+			*rec = cur
+			return nil
+		}
+		if isRedemptionInProgress(cur.Status, cur.Stage) {
+			alreadyDone = true
+			*rec = cur
+			return nil
+		}
+		if cur.RedemptionToken == "" || (cur.TokenExpiresAt != nil && time.Now().After(*cur.TokenExpiresAt)) {
+			return errors.New("兑换会话已过期，请先重新验码")
+		}
+		_, requiresToken := productPreflightMode(cur.ProductType)
+		if requiresToken {
+			if preflightToken == "" {
+				return errors.New("请先完成安全检查，再提交充值")
+			}
+			session = "" // GPT / X must NEVER re-send raw credential on /redeem
+		} else {
+			if session == "" || len(session) > 65536 {
+				return errors.New("请填写有效的账号凭据后再提交充值")
+			}
+			preflightToken = "" // Claude / Grok / Gemini / Hermes / Devin / opencode send credential directly
+		}
+
+		prevStatus = cur.Status
+		attemptNo := cur.AttemptNo
+		if attemptNo <= 0 {
+			attemptNo = 1
+		}
+		reqID := cur.ClientRequestID
+		if isRedemptionFailed(cur.Status) {
+			if !cur.CanResubmit && !strings.EqualFold(cur.CDKStatus, "unused") {
+				return errors.New("当前卡密状态暂不支持直接重试，请先点击刷新状态或联系店主核实")
+			}
+			attemptNo++
+			reqID = fmt.Sprintf("wybo-%s-c%d-a%d", order.OrderNo, card.ID, attemptNo)
+		} else if reqID == "" {
+			reqID = fmt.Sprintf("wybo-%s-c%d-a%d", order.OrderNo, card.ID, attemptNo)
+		}
+
+		if err := tx.Model(&cur).Updates(map[string]interface{}{
+			"attempt_no":        attemptNo,
+			"client_request_id": reqID,
+			"status":            "submitted",
+			"stage":             "submitting",
+			"last_error_code":   "",
+		}).Error; err != nil {
+			return err
+		}
+		deviceID = cur.DeviceID
+		redemptionToken = cur.RedemptionToken
+		clientReqID = reqID
+		productType = cur.ProductType
+		*rec = cur
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if alreadyDone {
+		view, syncErr := s.syncCardRedemption(ctx, client, card, product, rec, false)
+		if syncErr == nil {
+			return &view, nil
+		}
+		v := buildCardRedemptionView(*card, product, rec, false)
+		return &v, nil
+	}
+
+	resp, err := client.Redeem(ctx, deviceID, redemptionToken, preflightToken, session, clientReqID)
+	if err != nil {
+		var apiErr *CDKAPIError
+		if errors.As(err, &apiErr) && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 {
+			restoreStatus := prevStatus
+			if restoreStatus == "" || restoreStatus == "submitted" {
+				restoreStatus = "unredeemed"
+			}
+			updates := map[string]interface{}{
+				"status":          restoreStatus,
+				"stage":           "",
+				"last_error_code": apiErr.ErrorCode,
+				"last_message":    apiErr.SafeMessage,
+			}
+			// Keep ClientRequestID on IDEMPOTENCY_CONFLICT so user can sync; clear on validation errors.
+			if !strings.EqualFold(apiErr.ErrorCode, "IDEMPOTENCY_CONFLICT") {
+				updates["client_request_id"] = ""
+			}
+			_ = s.db.Model(&model.CardRedemption{}).Where("id = ?", rec.ID).Updates(updates).Error
+			return nil, err
+		}
+		// Indeterminate network/5xx error: keep ClientRequestID intact and mark syncing so user polls instead of duplicating.
+		_ = s.db.Model(&model.CardRedemption{}).Where("id = ?", rec.ID).Updates(map[string]interface{}{
+			"status":       "pending",
+			"stage":        "syncing",
+			"last_message": "充值请求已发出但未收到即时回执，正在自动同步状态，请勿重复提交",
+		}).Error
+		_ = s.db.First(rec, rec.ID).Error
+		v := buildCardRedemptionView(*card, product, rec, false)
+		return &v, nil
+	}
+
+	now := time.Now()
+	status := strings.ToLower(strings.TrimSpace(resp.Status))
+	if status == "" {
+		status = "awaiting_card"
+	}
+	stage := strings.TrimSpace(resp.Stage)
+	if stage == "" {
+		stage = "cdk_accepted"
+	}
+	updates := map[string]interface{}{
+		"remote_order_id": resp.OrderID,
+		"product_type":    productType,
+		"status":          status,
+		"stage":           stage,
+		"can_resubmit":    false,
+		"last_error_code": "",
+		"last_message":    firstNonEmpty(sanitizeUpstreamMessage("", resp.Message, 200), "已受理充值任务，正在排队处理"),
+		"last_synced_at":  now,
+	}
+	if resp.CDKStatus != "" {
+		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(resp.CDKStatus))
+	} else {
+		updates["cdk_status"] = "processing"
+	}
+	if isRedemptionSucceeded(status) {
+		updates["completed_at"] = now
+		updates["cdk_status"] = "used"
+	}
+	_ = s.db.Model(&model.CardRedemption{}).Where("id = ?", rec.ID).Updates(updates).Error
+	_ = s.db.First(rec, rec.ID).Error
+	v := buildCardRedemptionView(*card, product, rec, false)
+	return &v, nil
+}
+
+func (s *Service) RedeemSyncStatus(ctx context.Context, orderNo, contact string, cardID uint) (*CardRedemptionView, error) {
+	order, card, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, card.ID, product)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.syncCardRedemption(ctx, client, card, product, rec, false)
+	if err != nil {
+		return nil, err
+	}
+	return &view, nil
+}
+
+// AdminSyncOrderRedemptions refreshes upstream redemption state for every direct-redeem card on an order.
+func (s *Service) AdminSyncOrderRedemptions(ctx context.Context, orderNo string) ([]CardRedemptionView, error) {
+	order, err := s.GetOrder(orderNo)
+	if err != nil {
+		return nil, err
+	}
+	cards, err := s.OrderCards(order.ID)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	views := make([]CardRedemptionView, 0, len(cards))
+	for i := range cards {
+		var product model.Product
+		if err := s.db.Unscoped().First(&product, cards[i].ProductID).Error; err != nil {
+			continue
+		}
+		if !product.DirectRedeem {
+			continue
+		}
+		rec, err := s.ensureCardRedemption(order.ID, cards[i].ID, &product)
+		if err != nil {
+			return nil, err
+		}
+		view, syncErr := s.syncCardRedemption(ctx, client, &cards[i], &product, rec, true)
+		if syncErr != nil {
+			view = buildCardRedemptionView(cards[i], &product, rec, true)
+			view.LastMessage = syncErr.Error()
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
+func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, card *model.Card, product *model.Product, rec *model.CardRedemption, includeAdmin bool) (CardRedemptionView, error) {
+	var (
+		res    *cdkResultResp
+		lookup *cdkLookupResp
+		err    error
+	)
+
+	if rec.RedemptionToken != "" {
+		res, err = client.Result(ctx, rec.DeviceID, rec.RedemptionToken)
+	}
+	if (res == nil || res.Order == nil) && client.mode == "self_hosted" {
+		if r2, e2 := client.ResultByCode(ctx, rec.DeviceID, strings.TrimSpace(card.Code)); e2 == nil && r2 != nil {
+			res = r2
+			err = nil
+		}
+	}
+	if (res == nil || res.Order == nil) && client.apiKey != "" && rec.RemoteOrderID > 0 {
+		if r3, e3 := client.OpenAPIOrder(ctx, rec.RemoteOrderID); e3 == nil && r3 != nil {
+			res = r3
+			err = nil
+		}
+	}
+	if client.mode == "self_hosted" {
+		if l, le := client.LookupCDK(ctx, strings.TrimSpace(card.Code)); le == nil && l != nil {
+			lookup = l
+		} else if res == nil && err == nil {
+			err = le
+		}
+	}
+
+	if res == nil && lookup == nil {
+		if err != nil {
+			return buildCardRedemptionView(*card, product, rec, includeAdmin), err
+		}
+		return buildCardRedemptionView(*card, product, rec, includeAdmin), nil
+	}
+
+	now := time.Now()
+	updates := map[string]interface{}{
+		"last_synced_at": now,
+	}
+	if res != nil {
+		if res.RedemptionToken != "" && rec.RedemptionToken == "" {
+			updates["redemption_token"] = res.RedemptionToken
+		}
+		if len(res.Events) > 0 {
+			safeEvents := make([]cdkOrderEvent, 0, len(res.Events))
+			for _, ev := range res.Events {
+				safeEvents = append(safeEvents, cdkOrderEvent{
+					Stage:     ev.Stage,
+					Status:    ev.Status,
+					Message:   sanitizeUpstreamMessage("", ev.Message, 200),
+					CreatedAt: ev.CreatedAt,
+				})
+			}
+			if raw, e := json.Marshal(safeEvents); e == nil {
+				updates["events_json"] = string(raw)
+			}
+		}
+		if o := res.Order; o != nil {
+			if o.OrderID > 0 {
+				updates["remote_order_id"] = o.OrderID
+			}
+			if o.Status != "" {
+				updates["status"] = strings.ToLower(strings.TrimSpace(o.Status))
+			}
+			if o.Stage != "" {
+				updates["stage"] = strings.TrimSpace(o.Stage)
+			}
+			if o.CDKStatus != "" {
+				updates["cdk_status"] = strings.ToLower(strings.TrimSpace(o.CDKStatus))
+			}
+			if o.CanResubmit != nil {
+				updates["can_resubmit"] = *o.CanResubmit
+			}
+			if email := maskEmail(firstNonEmpty(o.AccountEmail, o.Email)); email != "" {
+				updates["account_email_masked"] = email
+			}
+			if last4 := firstNonEmpty(o.CardLastFour, o.Last4); last4 != "" {
+				updates["card_last_four"] = last4
+			}
+			if renew := firstNonEmpty(o.RenewalStatus, o.AutoRenewStatus); renew != "" {
+				updates["renewal_status"] = renew
+			}
+			if o.ErrorCode != "" {
+				updates["last_error_code"] = o.ErrorCode
+			}
+			if msg := firstNonEmpty(o.UserMessage, o.FailureMessage, o.ErrorMessage, o.Message); msg != "" {
+				updates["last_message"] = sanitizeUpstreamMessage(o.ErrorCode, msg, 200)
+			}
+			if o.CaptchaKind != "" {
+				updates["captcha_kind"] = o.CaptchaKind
+			}
+			if o.CaptchaState != "" {
+				updates["captcha_state"] = o.CaptchaState
+			}
+			if exp := parseFlexibleTime(o.CaptchaExpires); exp != nil {
+				updates["captcha_expires_at"] = exp
+			}
+			if completedAt := parseFlexibleTime(o.CompletedAtRaw); completedAt != nil {
+				updates["completed_at"] = completedAt
+			} else if isRedemptionSucceeded(o.Status) && rec.CompletedAt == nil {
+				updates["completed_at"] = now
+			}
+			if plan := firstNonEmpty(o.PlanKey, o.Plan); plan != "" {
+				updates["plan_key"] = plan
+			}
+			if o.PlanFlow != "" {
+				updates["plan_flow"] = o.PlanFlow
+			}
+			if pt := inferProductType(product.RedeemProductHint, o.Product, firstNonEmpty(o.PlanKey, o.Plan), o.PlanFlow); pt != "" && rec.ProductType == "" {
+				updates["product_type"] = pt
+			}
+		}
+	}
+	if lookup != nil {
+		if lookup.Status != "" {
+			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(lookup.Status))
+		}
+		updates["can_resubmit"] = lookup.CanResubmit
+		if lookup.AccountEmail != "" {
+			updates["account_email_masked"] = maskEmail(lookup.AccountEmail)
+		}
+		if lookup.Plan != "" && rec.PlanKey == "" {
+			updates["plan_key"] = lookup.Plan
+		}
+		if lookup.Used || strings.EqualFold(lookup.Status, "used") || strings.EqualFold(lookup.Status, "consumed") {
+			if _, hasStatus := updates["status"]; !hasStatus {
+				updates["status"] = "completed"
+			}
+			updates["can_resubmit"] = false
+			if rec.CompletedAt == nil {
+				if usedAt := parseFlexibleTime(lookup.UsedAtRaw); usedAt != nil {
+					updates["completed_at"] = usedAt
+				} else {
+					updates["completed_at"] = now
+				}
+			}
+		} else if strings.EqualFold(lookup.Status, "processing") || strings.EqualFold(lookup.Status, "reserved") {
+			if _, hasStatus := updates["status"]; !hasStatus {
+				updates["status"] = "processing"
+			}
+			updates["can_resubmit"] = false
+		} else if lookup.Found && strings.EqualFold(lookup.Status, "failed") {
+			if _, hasStatus := updates["status"]; !hasStatus {
+				updates["status"] = "failed"
+			}
+		}
+		if lookup.Message != "" {
+			if _, hasMsg := updates["last_message"]; !hasMsg {
+				updates["last_message"] = sanitizeUpstreamMessage("", lookup.Message, 200)
+			}
+		}
+	}
+
+	if err := s.db.Model(rec).Updates(updates).Error; err != nil {
+		return buildCardRedemptionView(*card, product, rec, includeAdmin), err
+	}
+	_ = s.db.First(rec, rec.ID).Error
+	return buildCardRedemptionView(*card, product, rec, includeAdmin), nil
+}
+
+func (s *Service) RedeemCaptchaParams(ctx context.Context, orderNo, contact string, cardID uint) (*RedeemCaptchaParamsResult, error) {
+	order, _, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, cardID, product)
+	if err != nil {
+		return nil, err
+	}
+	if rec.RedemptionToken == "" {
+		return nil, errors.New("当前卡片无有效兑换会话")
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	params, err := client.NativeCaptchaParams(ctx, rec.DeviceID, rec.RedemptionToken)
+	if err != nil {
+		return nil, err
+	}
+	if params.ExpiresAtMS > 0 {
+		t := time.UnixMilli(params.ExpiresAtMS)
+		_ = s.db.Model(rec).Updates(map[string]interface{}{
+			"captcha_kind":       "stripe_3ds",
+			"captcha_expires_at": t,
+			"card_last_four":     firstNonEmpty(params.Last4, rec.CardLastFour),
+		}).Error
+	}
+	// Never persist or log params.ClientSecret.
+	return &RedeemCaptchaParamsResult{
+		PaymentIntentID: params.PaymentIntentID,
+		PublishableKey:  params.PublishableKey,
+		ClientSecret:    params.ClientSecret,
+		Last4:           params.Last4,
+		ExpiresAtMS:     params.ExpiresAtMS,
+	}, nil
+}
+
+func (s *Service) RedeemCaptchaComplete(ctx context.Context, orderNo, contact string, cardID uint) (*RedeemCaptchaCompleteResult, error) {
+	order, card, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.ensureCardRedemption(order.ID, card.ID, product)
+	if err != nil {
+		return nil, err
+	}
+	if rec.RedemptionToken == "" {
+		return nil, errors.New("当前卡片无有效兑换会话")
+	}
+	client, err := s.newCDKClient()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.NativeCaptchaComplete(ctx, rec.DeviceID, rec.RedemptionToken)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	updates := map[string]interface{}{
+		"last_synced_at": now,
+	}
+	if resp.Status != "" {
+		updates["status"] = strings.ToLower(strings.TrimSpace(resp.Status))
+	}
+	if resp.Stage != "" {
+		updates["stage"] = strings.TrimSpace(resp.Stage)
+	}
+	if resp.Granted {
+		updates["captcha_state"] = "granted"
+	} else if resp.Expired {
+		updates["captcha_state"] = "expired"
+	} else if resp.Exhausted {
+		updates["captcha_state"] = "exhausted"
+	}
+	safeMsg := sanitizeUpstreamMessage("", resp.UserMessage, 200)
+	if safeMsg != "" {
+		updates["last_message"] = safeMsg
+	}
+	_ = s.db.Model(rec).Updates(updates).Error
+	_ = s.db.First(rec, rec.ID).Error
+
+	return &RedeemCaptchaCompleteResult{
+		Status:       resp.Status,
+		Stage:        resp.Stage,
+		Granted:      resp.Granted,
+		RetryAllowed: resp.RetryAllowed,
+		AttemptsLeft: resp.AttemptsLeft,
+		Exhausted:    resp.Exhausted,
+		Expired:      resp.Expired,
+		UserMessage:  safeMsg,
+		Redemption:   buildCardRedemptionView(*card, product, rec, false),
+	}, nil
+}
+
+// CheckCardsRedeemGuard blocks refunds and card replacements if any direct-redeem card
+// is already consumed or currently processing on the redemption service, unless force == true.
+// Must be called BEFORE opening a DB write transaction so upstream HTTP calls never hold DB locks.
+func (s *Service) CheckCardsRedeemGuard(ctx context.Context, orderNo string, cardID uint, force bool) error {
+	if force {
+		return nil
+	}
+	order, err := s.GetOrder(orderNo)
+	if err != nil {
+		return nil // let the caller's transaction return the canonical ErrOrderNotFound
+	}
+	q := s.db.Where("order_id = ? AND status = ?", order.ID, model.CardSold)
+	if cardID > 0 {
+		q = q.Where("id = ?", cardID)
+	}
+	var cards []model.Card
+	if err := q.Find(&cards).Error; err != nil || len(cards) == 0 {
+		return nil
+	}
+	client, _ := s.newCDKClient()
+	for i := range cards {
+		var product model.Product
+		if err := s.db.Unscoped().First(&product, cards[i].ProductID).Error; err != nil || !product.DirectRedeem {
+			continue
+		}
+		var rec model.CardRedemption
+		hasRec := s.db.Migrator().HasTable(&model.CardRedemption{}) && s.db.Where("card_id = ?", cards[i].ID).First(&rec).Error == nil
+		if hasRec {
+			if isRedemptionSucceeded(rec.Status) || strings.EqualFold(rec.CDKStatus, "used") || strings.EqualFold(rec.CDKStatus, "consumed") {
+				return fmt.Errorf("拦截操作：卡密 #%d 已完成兑换使用（%s），禁止直接退款或换卡；如已人工核实请勾选强制执行", cards[i].ID, firstNonEmpty(rec.AccountEmailMasked, "已核销"))
+			}
+			if isRedemptionInProgress(rec.Status, rec.Stage) {
+				return fmt.Errorf("拦截操作：卡密 #%d 正在站内充值处理中（状态：%s），请先同步兑换结果；如已人工核实请勾选强制执行", cards[i].ID, rec.Status)
+			}
+		}
+		if client != nil && client.mode == "self_hosted" {
+			checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			lookup, lerr := client.LookupCDK(checkCtx, strings.TrimSpace(cards[i].Code))
+			cancel()
+			if lerr == nil && lookup != nil && lookup.Found {
+				st := strings.ToLower(strings.TrimSpace(lookup.Status))
+				if lookup.Used || st == "used" || st == "consumed" || st == "completed" {
+					if recPtr, e := s.ensureCardRedemption(order.ID, cards[i].ID, &product); e == nil {
+						now := time.Now()
+						_ = s.db.Model(recPtr).Updates(map[string]interface{}{
+							"status":               "completed",
+							"cdk_status":           "used",
+							"can_resubmit":         false,
+							"account_email_masked": maskEmail(lookup.AccountEmail),
+							"last_synced_at":       now,
+						}).Error
+					}
+					return fmt.Errorf("拦截操作：代充服务实时查询显示卡密 #%d 已被核销使用，禁止直接退款或换卡；如已人工核实请勾选强制执行", cards[i].ID)
+				}
+				if isRedemptionInProgress(st, "") {
+					return fmt.Errorf("拦截操作：代充服务实时查询显示卡密 #%d 正在处理中（%s），禁止直接退款或换卡；如已人工核实请勾选强制执行", cards[i].ID, st)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// QueueUnredeemedReminders sweeps completed direct-redeem orders whose payment
+// exceeded the configured delay (default 15 minutes) and still have unredeemed cards.
+func (s *Service) QueueUnredeemedReminders() int {
+	if s.setting("resend_enabled", "false") != "true" || s.setting("cdk_reminder_enabled", "true") != "true" {
+		return 0
+	}
+	delayMin := 15
+	if raw := strings.TrimSpace(s.setting("cdk_reminder_delay_minutes", "15")); raw != "" {
+		if n, err := fmt.Sscanf(raw, "%d", &delayMin); err != nil || n != 1 {
+			delayMin = 15
+		}
+	}
+	if delayMin < 5 {
+		delayMin = 5
+	}
+	if delayMin > 1440 {
+		delayMin = 1440
+	}
+	now := time.Now()
+	cutoff := now.Add(-time.Duration(delayMin) * time.Minute)
+	earliest := now.Add(-7 * 24 * time.Hour)
+
+	var candidates []model.Order
+	if err := s.db.Where(
+		"status = ? AND paid_at IS NOT NULL AND paid_at <= ? AND paid_at >= ? AND email <> '' AND redeem_reminder_sent_at IS NULL AND refunded_cents = 0",
+		model.OrderCompleted, cutoff, earliest,
+	).Order("id ASC").Limit(50).Find(&candidates).Error; err != nil {
+		return 0
+	}
+
+	queued := 0
+	for _, o := range candidates {
+		views, err := s.OrderCardRedemptions(o.ID, false)
+		if err != nil {
+			continue
+		}
+		hasDirect := false
+		unredeemed := 0
+		for _, v := range views {
+			if !v.DirectRedeem {
+				continue
+			}
+			hasDirect = true
+			if !v.Succeeded && !v.InProgress {
+				unredeemed++
+			}
+		}
+		if !hasDirect || unredeemed == 0 {
+			_ = s.db.Model(&model.Order{}).Where("id = ? AND redeem_reminder_sent_at IS NULL", o.ID).Update("redeem_reminder_sent_at", now).Error
+			continue
+		}
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&model.Order{}).Where("id = ? AND redeem_reminder_sent_at IS NULL", o.ID).Update("redeem_reminder_sent_at", now)
+			if res.Error != nil || res.RowsAffected != 1 {
+				return res.Error
+			}
+			if err := enqueueNotification(tx, model.Notification{
+				OrderID:  o.ID,
+				Channel:  "redeem_reminder",
+				EventKey: "redeem_reminder",
+			}); err != nil {
+				return err
+			}
+			queued++
+			return nil
+		})
+		_ = err
+	}
+	return queued
+}

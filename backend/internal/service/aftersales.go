@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/wybo/backend/internal/model"
@@ -39,8 +40,15 @@ func recordAfterSale(tx *gorm.DB, sale *model.AfterSale) error {
 }
 
 func (s *Service) ReplaceCard(no string, cardID uint, reason string) (*model.AfterSale, error) {
+	return s.ReplaceCardWithOptions(context.Background(), no, cardID, reason, false)
+}
+
+func (s *Service) ReplaceCardWithOptions(ctx context.Context, no string, cardID uint, reason string, forceRedeemed bool) (*model.AfterSale, error) {
 	if !validReason(reason) {
 		return nil, errors.New("请填写换卡原因（2–500 字节）")
+	}
+	if err := s.CheckCardsRedeemGuard(ctx, no, cardID, forceRedeemed); err != nil {
+		return nil, err
 	}
 	out := &model.AfterSale{}
 	e := s.db.Transaction(func(tx *gorm.DB) error {
@@ -175,8 +183,15 @@ func finishUpgrade(tx *gorm.DB, orderID uint) error {
 	return tx.Model(&model.AfterSale{}).Where("child_order_id = ?", orderID).Update("status", "completed").Error
 }
 func (s *Service) DeliveredRefund(no, reason, reference string, confirm bool) (*model.AfterSale, error) {
+	return s.DeliveredRefundWithOptions(context.Background(), no, reason, reference, confirm, false)
+}
+
+func (s *Service) DeliveredRefundWithOptions(ctx context.Context, no, reason, reference string, confirm, forceRedeemed bool) (*model.AfterSale, error) {
 	if !confirm || !validReason(reason) || len(strings.TrimSpace(reference)) < 4 || len(reference) > 200 {
 		return nil, errors.New("请先在渠道全额退款，并填写真实退款流水与原因")
+	}
+	if err := s.CheckCardsRedeemGuard(ctx, no, 0, forceRedeemed); err != nil {
+		return nil, err
 	}
 	out := &model.AfterSale{}
 	e := s.db.Transaction(func(tx *gorm.DB) error {
