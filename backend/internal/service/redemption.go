@@ -323,6 +323,29 @@ func (s *Service) ensureCardRedemption(orderID, cardID uint, product *model.Prod
 	return &rec, nil
 }
 
+func (s *Service) readUpstreamCookie(rec *model.CardRedemption) string {
+	if rec == nil || strings.TrimSpace(rec.UpstreamCookie) == "" {
+		return ""
+	}
+	v, err := s.unseal(rec.UpstreamCookie)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+func (s *Service) sealUpstreamCookie(cookie string) string {
+	cookie = strings.TrimSpace(cookie)
+	if cookie == "" {
+		return ""
+	}
+	sealed, err := s.seal(cookie)
+	if err != nil {
+		return ""
+	}
+	return sealed
+}
+
 func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact string, cardID uint) (*RedeemPreviewResult, error) {
 	order, card, product, err := s.loadCustomerRedeemTarget(orderNo, contact, cardID)
 	if err != nil {
@@ -349,7 +372,7 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 		}, nil
 	}
 
-	prev, err := client.Preview(ctx, rec.DeviceID, strings.TrimSpace(card.Code))
+	prev, err := client.Preview(ctx, rec.DeviceID, s.readUpstreamCookie(rec), strings.TrimSpace(card.Code))
 	if err != nil {
 		var apiErr *CDKAPIError
 		if errors.As(err, &apiErr) {
@@ -390,6 +413,9 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 		"last_error_code":  "",
 		"last_message":     "卡密验证通过，请填写目标账号凭据",
 		"last_synced_at":   now,
+	}
+	if sealed := s.sealUpstreamCookie(prev.SessionCookie); sealed != "" {
+		updates["upstream_cookie"] = sealed
 	}
 	if prev.CDKStatus != "" {
 		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(prev.CDKStatus))
@@ -495,6 +521,9 @@ func mergeSubscriptionSummary(out *RedeemPreflightResult, sub *cdkSubscriptionSu
 	if sub == nil {
 		return
 	}
+	if out.AccountEmailMasked == "" && sub.MaskedAccount != "" {
+		out.AccountEmailMasked = strings.TrimSpace(sub.MaskedAccount)
+	}
 	if out.CurrentPlan == "" {
 		out.CurrentPlan = firstNonEmpty(sub.PlanType, sub.Plan, sub.SubscriptionPlan)
 	}
@@ -585,15 +614,22 @@ func mergeBillingCheck(out *RedeemPreflightResult, bc *cdkBillingCheckResp) {
 			latest = &bc.Invoices[0]
 		}
 		if out.LastPaymentAt == nil {
-			out.LastPaymentAt = parseFlexibleTime(latest.CreatedRaw)
+			out.LastPaymentAt = firstParsedTime(latest.PaidAtRaw, latest.CreatedAtRaw, latest.CreatedRaw)
 		}
 		if out.LastPaymentAmount == "" {
-			amt := latest.AmountPaid
+			amt := parseFlexibleInt64(latest.AmountPaidRaw)
 			if amt <= 0 {
-				amt = latest.Total
+				amt = parseFlexibleInt64(latest.AmountMinorRaw)
+			}
+			if amt <= 0 {
+				amt = parseFlexibleInt64(latest.TotalRaw)
+			}
+			exp := -1
+			if len(latest.MinorUnitExpRaw) > 0 && string(latest.MinorUnitExpRaw) != "null" {
+				exp = int(parseFlexibleInt64(latest.MinorUnitExpRaw))
 			}
 			if amt > 0 {
-				out.LastPaymentAmount = formatCurrencyAmount(amt, latest.Currency, -1)
+				out.LastPaymentAmount = formatCurrencyAmount(amt, latest.Currency, exp)
 			}
 		}
 		if out.InvoiceURL == "" {
@@ -616,19 +652,37 @@ func sanitizeOptionalText(raw string) string {
 func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPreflightResult {
 	supports, reqToken := productPreflightMode(productType)
 	token := firstNonEmpty(pf.PreflightToken, pf.PreflightTokenCamel)
-	rawEmail := firstNonEmpty(pf.AccountEmail, pf.AccountEmailCamel, pf.Email)
+	rawEmail := firstNonEmpty(pf.AccountEmail, pf.AccountEmailCamel, pf.Email, pf.Account)
+	maskedEmail := firstNonEmpty(maskEmail(rawEmail), strings.TrimSpace(pf.MaskedAccount))
 	currentPlan := firstNonEmpty(pf.CurrentPlan, pf.CurrentPlanCamel, pf.PlanType, pf.PlanTypeCamel)
 	subStatus := firstNonEmpty(pf.SubscriptionStatus, pf.SubscriptionStatusCamel)
 	blockingReason := sanitizeOptionalText(firstNonEmpty(pf.BlockingReason, pf.BlockingReasonCamel))
 	quoteError := sanitizeOptionalText(firstNonEmpty(pf.QuoteError, pf.QuoteErrorCamel))
 
+	if pf.Eligibility != nil {
+		if currentPlan == "" && pf.Eligibility.CurrentPlan != "" {
+			currentPlan = pf.Eligibility.CurrentPlan
+		}
+		if subStatus == "" && pf.Eligibility.CurrentState != "" {
+			subStatus = pf.Eligibility.CurrentState
+		}
+		if pf.Eligibility.Allowed != nil && !*pf.Eligibility.Allowed && blockingReason == "" && pf.Eligibility.BlockingCode != "" {
+			blockingReason = sanitizeUpstreamMessage(pf.Eligibility.BlockingCode, "", 400)
+		}
+	}
+
 	eligible := true
 	if pf.Eligible != nil {
 		eligible = *pf.Eligible
+	} else if pf.Available != nil {
+		eligible = *pf.Available
 	} else if pf.CanRedeem != nil {
 		eligible = *pf.CanRedeem
 	} else if pf.CanRedeemCamel != nil {
 		eligible = *pf.CanRedeemCamel
+	}
+	if pf.Eligibility != nil && pf.Eligibility.Allowed != nil && !*pf.Eligibility.Allowed {
+		eligible = false
 	}
 	if pf.SubscriptionRecoveryRequired || blockingReason != "" || quoteError != "" {
 		eligible = false
@@ -637,8 +691,8 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 	exp := firstParsedTime(pf.PreflightExpiresAtRaw, pf.PreflightExpiresCamel, pf.ExpiresAtRaw)
 	warnings := parseCDKWarnings(pf.TopWarningsRaw, pf.WarningsRaw)
 	msg := ""
-	if pf.Message != "" {
-		msg = sanitizeUpstreamMessage("", pf.Message, 200)
+	if rawMsg := firstNonEmpty(pf.Message, pf.Summary); rawMsg != "" {
+		msg = sanitizeUpstreamMessage("", rawMsg, 200)
 	}
 	recoveryMsg := ""
 	if pf.RecoveryMessage != "" {
@@ -652,7 +706,7 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 		RequiresPreflightToken:       reqToken && token != "",
 		Eligible:                     eligible,
 		AccountEmail:                 rawEmail,
-		AccountEmailMasked:           maskEmail(rawEmail),
+		AccountEmailMasked:           maskedEmail,
 		CurrentPlan:                  currentPlan,
 		SubscriptionStatus:           subStatus,
 		PaymentCountry:               strings.ToUpper(strings.TrimSpace(pf.PaymentCountry)),
@@ -833,20 +887,55 @@ func (s *Service) RedeemPreflight(ctx context.Context, orderNo, contact string, 
 	if err != nil {
 		return nil, err
 	}
-	pf, err := client.Preflight(ctx, rec.DeviceID, rec.RedemptionToken, session)
+	pf, err := client.Preflight(ctx, rec.DeviceID, s.readUpstreamCookie(rec), rec.RedemptionToken, session, rec.ProductType == "gpt")
 	if err != nil {
 		var apiErr *CDKAPIError
-		if errors.As(err, &apiErr) && strings.EqualFold(apiErr.ErrorCode, "PREFLIGHT_UNSUPPORTED") {
-			return &RedeemPreflightResult{
-				PreflightSkipped:       true,
-				SupportsPreflight:      false,
-				RequiresPreflightToken: false,
-				Eligible:               true,
-				Warnings:               []string{},
-				Message:                "当前商品无需预检，可直接确认提交充值",
-			}, nil
+		if errors.As(err, &apiErr) {
+			if strings.EqualFold(apiErr.ErrorCode, "PREFLIGHT_UNSUPPORTED") || strings.EqualFold(apiErr.ErrorCode, "PREFLIGHT_NOT_ALLOWED") {
+				return &RedeemPreflightResult{
+					PreflightSkipped:       true,
+					SupportsPreflight:      false,
+					RequiresPreflightToken: false,
+					Eligible:               true,
+					Warnings:               []string{},
+					Message:                "当前商品无需预检，可直接确认提交充值",
+				}, nil
+			}
+			if strings.EqualFold(apiErr.ErrorCode, "PREFLIGHT_ACCOUNT_BLOCKED") {
+				var summary cdkSubscriptionSummary
+				if len(apiErr.AccountSummary) > 0 {
+					_ = json.Unmarshal(apiErr.AccountSummary, &summary)
+				}
+				reason := apiErr.SafeMessage
+				if apiErr.BlockingCode != "" {
+					reason = sanitizeUpstreamMessage(apiErr.BlockingCode, apiErr.SafeMessage, 400)
+				}
+				out := &RedeemPreflightResult{
+					SupportsPreflight: true,
+					Eligible:          false,
+					BlockingReason:    reason,
+					Warnings:          []string{},
+					Message:           reason,
+				}
+				mergeSubscriptionSummary(out, &summary)
+				if rec.ProductType == "gpt" && (out.PlanExpiresAt == nil || out.WillRenew == nil || out.SubscriptionSource == "" || out.LastPaymentAt == nil) {
+					bctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+					bc, berr := client.BillingCheck(bctx, session)
+					cancel()
+					if berr == nil && bc != nil {
+						mergeBillingCheck(out, bc)
+					}
+				}
+				if out.AccountEmailMasked != "" {
+					_ = s.db.Model(rec).Update("account_email_masked", out.AccountEmailMasked).Error
+				}
+				return out, nil
+			}
 		}
 		return nil, err
+	}
+	if sealed := s.sealUpstreamCookie(pf.SessionCookie); sealed != "" && sealed != rec.UpstreamCookie {
+		_ = s.db.Model(rec).Update("upstream_cookie", sealed).Error
 	}
 	out := formatPreflightResult(rec.ProductType, pf)
 
@@ -887,9 +976,12 @@ func (s *Service) RedeemRecoverSubscription(ctx context.Context, orderNo, contac
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.RecoverSubscription(ctx, rec.DeviceID, rec.RedemptionToken, preflightToken)
+	resp, err := client.RecoverSubscription(ctx, rec.DeviceID, s.readUpstreamCookie(rec), rec.RedemptionToken, preflightToken)
 	if err != nil {
 		return nil, err
+	}
+	if sealed := s.sealUpstreamCookie(resp.SessionCookie); sealed != "" && sealed != rec.UpstreamCookie {
+		_ = s.db.Model(rec).Update("upstream_cookie", sealed).Error
 	}
 	out := &RedeemRecoverResult{
 		Status:  resp.Status,
@@ -921,6 +1013,7 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 	var (
 		prevStatus      string
 		deviceID        string
+		upstreamCookie  string
 		redemptionToken string
 		clientReqID     string
 		productType     string
@@ -948,10 +1041,17 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 		}
 		_, requiresToken := productPreflightMode(cur.ProductType)
 		if requiresToken {
-			if preflightToken == "" {
-				return errors.New("请先完成安全检查，再提交充值")
+			if cur.ProductType == "x" && preflightToken == "" && session != "" {
+				// Self-hosted cdk.popopu.cc accepts raw credential for X when preflight returns no token.
+				if len(session) > 262144 {
+					return errors.New("请填写有效的账号凭据后再提交充值（大小不超过 256KB）")
+				}
+			} else {
+				if preflightToken == "" {
+					return errors.New("请先完成安全检查，再提交充值")
+				}
+				session = "" // GPT / X with preflight_token must NEVER re-send raw credential on /redeem
 			}
-			session = "" // GPT / X must NEVER re-send raw credential on /redeem
 		} else {
 			if session == "" || len(session) > 262144 {
 				return errors.New("请填写有效的账号凭据后再提交充值（大小不超过 256KB）")
@@ -985,6 +1085,7 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 			return err
 		}
 		deviceID = cur.DeviceID
+		upstreamCookie = s.readUpstreamCookie(&cur)
 		redemptionToken = cur.RedemptionToken
 		clientReqID = reqID
 		productType = cur.ProductType
@@ -1003,7 +1104,7 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 		return &v, nil
 	}
 
-	resp, err := client.Redeem(ctx, deviceID, redemptionToken, preflightToken, session, clientReqID)
+	resp, err := client.Redeem(ctx, deviceID, upstreamCookie, redemptionToken, preflightToken, session, clientReqID)
 	if err != nil {
 		var apiErr *CDKAPIError
 		if errors.As(err, &apiErr) && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 {
@@ -1053,6 +1154,9 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 		"last_error_code": "",
 		"last_message":    firstNonEmpty(sanitizeUpstreamMessage("", resp.Message, 200), "已受理充值任务，正在排队处理"),
 		"last_synced_at":  now,
+	}
+	if sealed := s.sealUpstreamCookie(resp.SessionCookie); sealed != "" {
+		updates["upstream_cookie"] = sealed
 	}
 	if resp.CDKStatus != "" {
 		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(resp.CDKStatus))
@@ -1133,11 +1237,12 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 		err    error
 	)
 
+	cookie := s.readUpstreamCookie(rec)
 	if rec.RedemptionToken != "" {
-		res, err = client.Result(ctx, rec.DeviceID, rec.RedemptionToken)
+		res, err = client.Result(ctx, rec.DeviceID, cookie, rec.RedemptionToken)
 	}
 	if (res == nil || res.Order == nil) && client.mode == "self_hosted" {
-		if r2, e2 := client.ResultByCode(ctx, rec.DeviceID, strings.TrimSpace(card.Code)); e2 == nil && r2 != nil {
+		if r2, e2 := client.ResultByCode(ctx, rec.DeviceID, cookie, strings.TrimSpace(card.Code)); e2 == nil && r2 != nil {
 			res = r2
 			err = nil
 		}
@@ -1304,7 +1409,7 @@ func (s *Service) RedeemCaptchaParams(ctx context.Context, orderNo, contact stri
 	if err != nil {
 		return nil, err
 	}
-	params, err := client.NativeCaptchaParams(ctx, rec.DeviceID, rec.RedemptionToken)
+	params, err := client.NativeCaptchaParams(ctx, rec.DeviceID, s.readUpstreamCookie(rec), rec.RedemptionToken)
 	if err != nil {
 		return nil, err
 	}
@@ -1342,7 +1447,7 @@ func (s *Service) RedeemCaptchaComplete(ctx context.Context, orderNo, contact st
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.NativeCaptchaComplete(ctx, rec.DeviceID, rec.RedemptionToken)
+	resp, err := client.NativeCaptchaComplete(ctx, rec.DeviceID, s.readUpstreamCookie(rec), rec.RedemptionToken)
 	if err != nil {
 		return nil, err
 	}

@@ -149,11 +149,14 @@ func maskEmail(email string) string {
 
 // CDKAPIError represents a structured error from the upstream redemption service.
 type CDKAPIError struct {
-	HTTPStatus  int
-	Code        int
-	ErrorCode   string
-	SafeMessage string
-	Retryable   bool
+	HTTPStatus     int
+	Code           int
+	ErrorCode      string
+	ReasonCode     string
+	BlockingCode   string
+	AccountSummary json.RawMessage
+	SafeMessage    string
+	Retryable      bool
 }
 
 func (e *CDKAPIError) Error() string {
@@ -171,39 +174,52 @@ var (
 func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 	code := strings.ToUpper(strings.TrimSpace(errorCode))
 	switch code {
-	case "CDK_NOT_FOUND", "NOT_FOUND":
+	case "CDK_NOT_FOUND", "NOT_FOUND", "CDK_INVALID_REQUEST":
 		return "该卡密暂未被代充服务识别，请核对商品配置或联系店主"
+	case "CDK_LOOKUP_NOT_FOUND", "CDK_ORDER_NOT_FOUND", "ORDER_NOT_FOUND":
+		return "暂未查询到该卡密的兑换记录"
 	case "CDK_ALREADY_USED", "CDK_CONSUMED", "ALREADY_USED":
 		return "该卡密已使用，无法重复兑换"
-	case "CDK_DISABLED", "DISABLED":
-		return "该卡密已停用，请联系店主处理"
+	case "CDK_DISABLED", "DISABLED", "DIRECT_PRODUCT_DISABLED":
+		return "该卡密或对应直充商品已停用，请联系店主处理"
 	case "CDK_EXPIRED", "EXPIRED":
 		return "该卡密已过期，请联系店主处理"
 	case "CDK_IN_USE", "CDK_PROCESSING", "CDK_RESERVED", "ORDER_IN_PROGRESS":
 		return "该卡密已有正在处理中的充值任务，请直接查看进度"
-	case "TOKEN_EXPIRED", "REDEMPTION_TOKEN_EXPIRED", "INVALID_TOKEN":
+	case "TOKEN_EXPIRED", "REDEMPTION_TOKEN_EXPIRED", "INVALID_TOKEN",
+		"CDK_SESSION_REQUIRED", "CDK_SESSION_INVALID", "CDK_SESSION_EXPIRED",
+		"CDK_QUERY_SESSION_INVALID", "TOKEN_REQUIRED", "REDEMPTION_TOKEN_REQUIRED":
 		return "兑换会话已过期，请点击重新验码后再试"
-	case "PREFLIGHT_EXPIRED", "PREFLIGHT_TOKEN_EXPIRED", "INVALID_PREFLIGHT_TOKEN":
-		return "账号预检已过期，请重新执行安全检查"
-	case "PREFLIGHT_UNSUPPORTED":
+	case "PREFLIGHT_EXPIRED", "PREFLIGHT_TOKEN_EXPIRED", "INVALID_PREFLIGHT_TOKEN",
+		"PREFLIGHT_REQUIRED", "PREFLIGHT_VERIFICATION_MISSING", "PREFLIGHT_SUPERSEDED", "PREFLIGHT_MISMATCH", "PREFLIGHT_ALREADY_USED":
+		return "账号预检已过期或失效，请重新执行安全检查"
+	case "PREFLIGHT_UNSUPPORTED", "PREFLIGHT_NOT_ALLOWED":
 		return "当前商品无需预检，可直接提交充值"
-	case "DEVICE_MISMATCH", "SESSION_MISMATCH":
+	case "PREFLIGHT_ACCOUNT_BLOCKED":
+		return "目标账号当前不满足该套餐的充值条件，请核对账号订阅状态"
+	case "DEVICE_MISMATCH", "SESSION_MISMATCH", "REDEMPTION_TOKEN_MISMATCH", "CDK_QUERY_FORBIDDEN":
 		return "兑换会话校验不匹配，请点击重新验码"
-	case "IDEMPOTENCY_CONFLICT":
+	case "IDEMPOTENCY_CONFLICT", "CDK_REQUEST_CONFLICT":
 		return "检测到重复提交参数不一致，请先刷新当前兑换状态"
-	case "SUBSCRIPTION_ACTIVE", "ALREADY_SUBSCRIBED":
+	case "SUBSCRIPTION_ACTIVE", "ALREADY_SUBSCRIBED", "GPT_PLAN_ALREADY_ACTIVE":
 		return "目标账号当前已有有效会员订阅，请更换未订阅账号或等待到期"
+	case "GPT_CREDIT_REQUIRES_SUBSCRIPTION":
+		return "该额度套餐仅支持已有有效订阅的目标账号"
+	case "GPT_RENEW_TARGET_NOT_PRO", "GPT_RENEW_SUBSCRIPTION_EXPIRED":
+		return "目标账号当前套餐状态不符合续费条件，请核对后重试"
 	case "SUBSCRIPTION_RECOVERY_REQUIRED":
 		return "目标账号处于订阅宽限期，请先确认解除原订阅后再充值"
-	case "INVALID_SESSION", "SESSION_EXPIRED", "INVALID_CREDENTIAL", "AUTH_FAILED", "UNAUTHORIZED":
+	case "INVALID_SESSION", "SESSION_EXPIRED", "INVALID_CREDENTIAL", "AUTH_FAILED", "UNAUTHORIZED",
+		"GPT_SESSION_INVALID", "GPT_SESSION_EXPIRED", "CLAUDE_SESSION_INVALID", "BILLING_INVALID_CREDENTIAL":
 		return "账号凭据无效或已过期，请重新登录目标官网并获取最新凭据"
 	case "GEMINI_CREDENTIAL_INVALID":
 		return "Google 登录 Cookie 无效或已失效，请先在浏览器登录目标 Google 账号并使用插件重新复制"
-	case "GEMINI_PREFLIGHT_UNAVAILABLE":
-		return "Gemini 预检服务暂时不可用，请直接提交或稍后重试"
-	case "INSUFFICIENT_BALANCE", "NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CHANNEL_BUSY":
+	case "GEMINI_PREFLIGHT_UNAVAILABLE", "PREFLIGHT_UNAVAILABLE":
+		return "预检服务暂时不可用，请稍后重试"
+	case "INSUFFICIENT_BALANCE", "NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CHANNEL_BUSY",
+		"CHANNEL_UNAVAILABLE", "CDK_SERVICE_UNAVAILABLE", "UPSTREAM_UNAVAILABLE":
 		return "充值通道当前繁忙，请稍后重试或联系店主"
-	case "RATE_LIMITED", "TOO_MANY_REQUESTS":
+	case "RATE_LIMITED", "TOO_MANY_REQUESTS", "CDK_RATE_LIMITED":
 		return "操作过于频繁，请稍等几秒再试"
 	case "CAPTCHA_EXPIRED":
 		return "本次 3DS 安全验证已超时，请等待任务刷新状态，切勿继续提交验证弹窗"
@@ -214,10 +230,13 @@ func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 		if status == http.StatusTooManyRequests {
 			return "操作过于频繁，请稍等几秒再试"
 		}
+		if status == http.StatusNotFound {
+			return "代充服务接口返回 404，请联系店主核对代充地址配置"
+		}
 		if status >= 500 {
 			return "代充服务暂时繁忙，请稍后重试"
 		}
-		return "兑换请求未通过，请核对账号信息后重试"
+		return "兑换请求未通过，请核对卡密与账号信息后重试"
 	}
 	msg = urlPattern.ReplaceAllString(msg, "")
 	msg = longSecretPattern.ReplaceAllString(msg, "[已脱敏]")
@@ -275,38 +294,102 @@ func (s *Service) newCDKClient() (*cdkClient, error) {
 }
 
 func (c *cdkClient) cdkPrefix() string {
-	if c.mode == "zovocard" {
-		return "/api/v1/cdk"
-	}
-	return "/api/v1/public/cdk"
+	return "/api/v1/cdk"
 }
 
 type cdkEnvelope struct {
-	Code      int             `json:"code"`
-	Msg       string          `json:"msg"`
-	Message   string          `json:"message"`
-	Error     string          `json:"error"`
-	ErrorCode string          `json:"error_code"`
-	Data      json.RawMessage `json:"data"`
-	Warnings  json.RawMessage `json:"warnings"`
-	// Extra top-level fields returned by self-hosted /result-by-code
-	CDKCode           string `json:"cdk_code"`
-	RedemptionToken   string `json:"redemption_token"`
-	HasSessionBinding bool   `json:"has_session_binding"`
+	CodeRaw           json.RawMessage `json:"code"`
+	Msg               string          `json:"msg"`
+	Message           string          `json:"message"`
+	ErrorRaw          json.RawMessage `json:"error"`
+	ErrorCode         string          `json:"error_code"`
+	ReasonCode        string          `json:"reason_code"`
+	Data              json.RawMessage `json:"data"`
+	Warnings          json.RawMessage `json:"warnings"`
+	CDKCode           string          `json:"cdk_code"`
+	RedemptionToken   string          `json:"redemption_token"`
+	HasSessionBinding bool            `json:"has_session_binding"`
 }
 
-func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID string, useAPIKey bool, body interface{}) ([]byte, *cdkEnvelope, int, error) {
+func mergeCookieHeader(existing string, incoming []*http.Cookie) string {
+	if len(incoming) == 0 {
+		return strings.TrimSpace(existing)
+	}
+	order := make([]string, 0, len(incoming)+4)
+	values := make(map[string]string, len(incoming)+4)
+	for _, part := range strings.Split(existing, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		eq := strings.IndexByte(part, '=')
+		if eq <= 0 {
+			continue
+		}
+		name := strings.TrimSpace(part[:eq])
+		val := strings.TrimSpace(part[eq+1:])
+		if name == "" {
+			continue
+		}
+		if _, seen := values[name]; !seen {
+			order = append(order, name)
+		}
+		values[name] = val
+	}
+	for _, ck := range incoming {
+		name := strings.TrimSpace(ck.Name)
+		if name == "" {
+			continue
+		}
+		if ck.MaxAge < 0 || (ck.Value == "" && !ck.Expires.IsZero() && ck.Expires.Before(time.Now())) {
+			delete(values, name)
+			continue
+		}
+		if _, seen := values[name]; !seen {
+			order = append(order, name)
+		}
+		values[name] = ck.Value
+	}
+	parts := make([]string, 0, len(order))
+	for _, name := range order {
+		if val, ok := values[name]; ok {
+			parts = append(parts, name+"="+val)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func parseEnvelopeCode(raw json.RawMessage) (num int, hasNum bool, strCode string) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0, false, ""
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			return 0, false, strings.TrimSpace(str)
+		}
+		return 0, false, ""
+	}
+	var n int
+	if json.Unmarshal(raw, &n) == nil {
+		return n, true, ""
+	}
+	return 0, false, ""
+}
+
+func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie string, useAPIKey bool, body interface{}) ([]byte, []byte, *cdkEnvelope, string, int, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, nil, nil, cookie, 0, err
 		}
 		bodyReader = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, cookie, 0, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -315,20 +398,24 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID string, u
 	if deviceID != "" {
 		req.Header.Set("X-Redemption-Device", deviceID)
 	}
+	if strings.TrimSpace(cookie) != "" {
+		req.Header.Set("Cookie", strings.TrimSpace(cookie))
+	}
 	if useAPIKey && c.apiKey != "" {
 		req.Header.Set("X-API-Key", c.apiKey)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, 0, &CDKAPIError{
+		return nil, nil, nil, cookie, 0, &CDKAPIError{
 			SafeMessage: "无法连接代充服务，请稍后重试",
 			Retryable:   true,
 		}
 	}
 	defer resp.Body.Close()
+	nextCookie := mergeCookieHeader(cookie, resp.Cookies())
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return nil, nil, resp.StatusCode, &CDKAPIError{
+		return nil, nil, nil, nextCookie, resp.StatusCode, &CDKAPIError{
 			HTTPStatus:  resp.StatusCode,
 			SafeMessage: "读取代充服务响应失败，请稍后重试",
 			Retryable:   true,
@@ -337,10 +424,47 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID string, u
 
 	var env cdkEnvelope
 	_ = json.Unmarshal(raw, &env)
-	rawErrMsg := firstNonEmpty(env.Msg, env.Message, env.Error)
+	codeNum, hasCodeNum, codeStr := parseEnvelopeCode(env.CodeRaw)
+	rawErrMsg := firstNonEmpty(env.Msg, env.Message)
+	errCode := firstNonEmpty(env.ErrorCode, codeStr)
+	reasonCode := strings.TrimSpace(env.ReasonCode)
+	blockingCode := ""
+	var accountSummary json.RawMessage
+	hasErrorField := false
 
-	// Extract nested error_code inside data if present
-	if env.ErrorCode == "" && len(env.Data) > 0 && env.Data[0] == '{' {
+	// Support both flat string `"error": "..."` and nested `"error": {"code":"...","message":"..."}` (cdk.popopu.cc).
+	errRawTrim := strings.TrimSpace(string(env.ErrorRaw))
+	if errRawTrim != "" && errRawTrim != "null" && errRawTrim != `""` {
+		hasErrorField = true
+		if strings.HasPrefix(errRawTrim, `"`) {
+			var s string
+			if json.Unmarshal(env.ErrorRaw, &s) == nil && strings.TrimSpace(s) != "" {
+				rawErrMsg = firstNonEmpty(rawErrMsg, s)
+			}
+		} else if strings.HasPrefix(errRawTrim, "{") {
+			var errObj struct {
+				Code           string          `json:"code"`
+				Message        string          `json:"message"`
+				Msg            string          `json:"msg"`
+				ReasonCode     string          `json:"reason_code"`
+				UpstreamCode   string          `json:"upstream_code"`
+				BlockingCode   string          `json:"blocking_code"`
+				AccountSummary json.RawMessage `json:"account_summary"`
+			}
+			if json.Unmarshal(env.ErrorRaw, &errObj) == nil {
+				errCode = firstNonEmpty(errCode, errObj.Code, errObj.ReasonCode)
+				reasonCode = firstNonEmpty(reasonCode, errObj.ReasonCode)
+				rawErrMsg = firstNonEmpty(rawErrMsg, errObj.Message, errObj.Msg)
+				blockingCode = strings.TrimSpace(errObj.BlockingCode)
+				if len(errObj.AccountSummary) > 0 && string(errObj.AccountSummary) != "null" {
+					accountSummary = errObj.AccountSummary
+				}
+			}
+		}
+	}
+
+	// Extract nested error_code inside data if present.
+	if errCode == "" && len(env.Data) > 0 && env.Data[0] == '{' {
 		var nested struct {
 			ErrorCode string `json:"error_code"`
 			Message   string `json:"message"`
@@ -348,7 +472,7 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID string, u
 		}
 		if json.Unmarshal(env.Data, &nested) == nil {
 			if nested.ErrorCode != "" {
-				env.ErrorCode = nested.ErrorCode
+				errCode = nested.ErrorCode
 			}
 			if rawErrMsg == "" {
 				rawErrMsg = firstNonEmpty(nested.Message, nested.Msg)
@@ -356,16 +480,29 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID string, u
 		}
 	}
 
-	if resp.StatusCode >= 400 || (env.Code != 0 && env.Code != 200) {
-		return raw, &env, resp.StatusCode, &CDKAPIError{
-			HTTPStatus:  resp.StatusCode,
-			Code:        env.Code,
-			ErrorCode:   env.ErrorCode,
-			SafeMessage: sanitizeUpstreamMessage(env.ErrorCode, rawErrMsg, resp.StatusCode),
-			Retryable:   resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests,
+	if resp.StatusCode >= 400 || hasErrorField || (hasCodeNum && codeNum != 0 && codeNum != 200) {
+		effectiveCode := firstNonEmpty(errCode, reasonCode)
+		if strings.EqualFold(effectiveCode, "upstream_error") && reasonCode != "" {
+			effectiveCode = reasonCode
+		}
+		return raw, nil, &env, nextCookie, resp.StatusCode, &CDKAPIError{
+			HTTPStatus:     resp.StatusCode,
+			Code:           codeNum,
+			ErrorCode:      effectiveCode,
+			ReasonCode:     reasonCode,
+			BlockingCode:   blockingCode,
+			AccountSummary: accountSummary,
+			SafeMessage:    sanitizeUpstreamMessage(effectiveCode, rawErrMsg, resp.StatusCode),
+			Retryable:      resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests,
 		}
 	}
-	return raw, &env, resp.StatusCode, nil
+
+	// Unwrap {"code":0,"data":{...}} envelopes while supporting flat top-level JSON responses (cdk.popopu.cc).
+	payload := raw
+	if len(env.Data) > 0 && string(env.Data) != "null" && (hasCodeNum || env.Msg != "") {
+		payload = env.Data
+	}
+	return raw, payload, &env, nextCookie, resp.StatusCode, nil
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -433,24 +570,27 @@ type cdkPreviewResp struct {
 	CDKStatus       string          `json:"cdk_status"`
 	Status          string          `json:"status"`
 	OrderID         int64           `json:"order_id"`
+	Notice          string          `json:"notice"`
+	SessionCookie   string          `json:"-"`
 }
 
-func (c *cdkClient) Preview(ctx context.Context, deviceID, code string) (*cdkPreviewResp, error) {
-	_, env, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/preview", deviceID, false, map[string]string{
+func (c *cdkClient) Preview(ctx context.Context, deviceID, cookie, code string) (*cdkPreviewResp, error) {
+	_, payload, env, nextCookie, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/preview", deviceID, cookie, false, map[string]string{
 		"code": code,
 	})
 	if err != nil {
 		return nil, err
 	}
 	var out cdkPreviewResp
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &out); err != nil {
 			return nil, errors.New("解析验码响应失败")
 		}
 	}
 	if out.RedemptionToken == "" {
 		out.RedemptionToken = env.RedemptionToken
 	}
+	out.SessionCookie = nextCookie
 	return &out, nil
 }
 
@@ -493,6 +633,7 @@ type cdkPaymentMethodInfo struct {
 
 type cdkSubscriptionSummary struct {
 	AccountID              string          `json:"account_id"`
+	MaskedAccount          string          `json:"masked_account"`
 	PlanType               string          `json:"plan_type"`
 	Plan                   string          `json:"plan"`
 	SubscriptionPlan       string          `json:"subscription_plan"`
@@ -521,24 +662,65 @@ type cdkSubscriptionSummary struct {
 	LastPaymentStatus      string          `json:"last_payment_status"`
 }
 
+func parseFlexibleInt64(raw json.RawMessage) int64 {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == `""` {
+		return 0
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			str = strings.TrimSpace(str)
+			if n, err := strconv.ParseInt(str, 10, 64); err == nil {
+				return n
+			}
+			if f, err := strconv.ParseFloat(str, 64); err == nil {
+				return int64(f)
+			}
+		}
+		return 0
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return n
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return int64(f)
+	}
+	return 0
+}
+
 type cdkBillingInvoice struct {
-	ID               string          `json:"id"`
-	Number           string          `json:"number"`
-	Status           string          `json:"status"`
-	Paid             bool            `json:"paid"`
-	Currency         string          `json:"currency"`
-	Total            int64           `json:"total"`
-	AmountPaid       int64           `json:"amount_paid"`
-	CreatedRaw       json.RawMessage `json:"created"`
-	Description      string          `json:"description"`
-	HostedInvoiceURL string          `json:"hosted_invoice_url"`
-	InvoicePDF       string          `json:"invoice_pdf"`
+	ID                string          `json:"id"`
+	Number            string          `json:"number"`
+	Status            string          `json:"status"`
+	Paid              bool            `json:"paid"`
+	Currency          string          `json:"currency"`
+	TotalRaw          json.RawMessage `json:"total"`
+	AmountPaidRaw     json.RawMessage `json:"amount_paid"`
+	AmountMinorRaw    json.RawMessage `json:"amount_minor"`
+	MinorUnitExpRaw   json.RawMessage `json:"minor_unit_exponent"`
+	CreatedRaw        json.RawMessage `json:"created"`
+	CreatedAtRaw      json.RawMessage `json:"created_at"`
+	PaidAtRaw         json.RawMessage `json:"paid_at"`
+	Description       string          `json:"description"`
+	HostedInvoiceURL  string          `json:"hosted_invoice_url"`
+	InvoicePDF        string          `json:"invoice_pdf"`
 }
 
 type cdkBillingCheckResp struct {
 	Summary    *cdkSubscriptionSummary `json:"summary"`
 	Invoices   []cdkBillingInvoice     `json:"invoices"`
 	InvoiceURL string                  `json:"invoice_url"`
+}
+
+type cdkEligibility struct {
+	Allowed      *bool  `json:"allowed"`
+	Purpose      string `json:"purpose"`
+	BlockingCode string `json:"blocking_code"`
+	CurrentPlan  string `json:"current_plan"`
+	CurrentState string `json:"current_state"`
+	TargetPlan   string `json:"target_plan"`
+	Source       string `json:"source"`
 }
 
 type cdkPreflightResp struct {
@@ -548,10 +730,14 @@ type cdkPreflightResp struct {
 	PreflightExpiresCamel        json.RawMessage             `json:"preflightExpiresAt"`
 	ExpiresAtRaw                 json.RawMessage             `json:"expires_at"`
 	Eligible                     *bool                       `json:"eligible"`
+	Available                    *bool                       `json:"available"`
 	CanRedeem                    *bool                       `json:"can_redeem"`
 	CanRedeemCamel               *bool                       `json:"canRedeem"`
+	Eligibility                  *cdkEligibility             `json:"eligibility"`
 	AccountEmail                 string                      `json:"account_email"`
 	AccountEmailCamel            string                      `json:"accountEmail"`
+	MaskedAccount                string                      `json:"masked_account"`
+	Account                      string                      `json:"account"`
 	Email                        string                      `json:"email"`
 	CurrentPlan                  string                      `json:"current_plan"`
 	CurrentPlanCamel             string                      `json:"currentPlan"`
@@ -595,7 +781,9 @@ type cdkPreflightResp struct {
 	RecoveryMessage              string                      `json:"recovery_message"`
 	WarningsRaw                  json.RawMessage             `json:"warnings"`
 	TopWarningsRaw               json.RawMessage             `json:"-"`
+	Summary                      string                      `json:"summary"`
 	Message                      string                      `json:"message"`
+	SessionCookie                string                      `json:"-"`
 }
 
 func parseCDKWarnings(raws ...json.RawMessage) []string {
@@ -643,25 +831,30 @@ func parseCDKWarnings(raws ...json.RawMessage) []string {
 	return out
 }
 
-func (c *cdkClient) Preflight(ctx context.Context, deviceID, redemptionToken, session string) (*cdkPreflightResp, error) {
+func (c *cdkClient) Preflight(ctx context.Context, deviceID, cookie, redemptionToken, session string, includeDetails bool) (*cdkPreflightResp, error) {
+	cred := map[string]interface{}{
+		"mode":    "session",
+		"session": session,
+	}
+	if includeDetails && c.mode == "self_hosted" {
+		cred["include_details"] = true
+	}
 	payload := map[string]interface{}{
 		"redemption_token": redemptionToken,
-		"credential": map[string]string{
-			"mode":    "session",
-			"session": session,
-		},
+		"credential":       cred,
 	}
-	_, env, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/preflight", deviceID, false, payload)
+	_, respPayload, env, nextCookie, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/preflight", deviceID, cookie, false, payload)
 	if err != nil {
 		return nil, err
 	}
 	var out cdkPreflightResp
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(respPayload) > 0 {
+		if err := json.Unmarshal(respPayload, &out); err != nil {
 			return nil, errors.New("解析预检响应失败")
 		}
 	}
 	out.TopWarningsRaw = env.Warnings
+	out.SessionCookie = nextCookie
 	return &out, nil
 }
 
@@ -716,8 +909,9 @@ func (c *cdkClient) BillingCheck(ctx context.Context, session string) (*cdkBilli
 	// Check envelope code first (per §6.19a: HTTP 200 with code!=0 means failure).
 	var env cdkEnvelope
 	if json.Unmarshal(raw, &env) == nil {
-		if env.Code != 0 && env.Code != 200 {
-			return nil, fmt.Errorf("billing check code %d", env.Code)
+		codeNum, hasCodeNum, _ := parseEnvelopeCode(env.CodeRaw)
+		if hasCodeNum && codeNum != 0 && codeNum != 200 {
+			return nil, fmt.Errorf("billing check code %d", codeNum)
 		}
 		if len(env.Data) > 0 && env.Data[0] == '{' {
 			var wrapped cdkBillingCheckResp
@@ -734,44 +928,45 @@ func (c *cdkClient) BillingCheck(ctx context.Context, session string) (*cdkBilli
 }
 
 type cdkRecoverResp struct {
-	Status    string            `json:"status"`
-	Message   string            `json:"message"`
-	Preflight *cdkPreflightResp `json:"preflight"`
+	Status        string            `json:"status"`
+	Message       string            `json:"message"`
+	Preflight     *cdkPreflightResp `json:"preflight"`
+	SessionCookie string            `json:"-"`
 }
 
-func (c *cdkClient) RecoverSubscription(ctx context.Context, deviceID, redemptionToken, preflightToken string) (*cdkRecoverResp, error) {
+func (c *cdkClient) RecoverSubscription(ctx context.Context, deviceID, cookie, redemptionToken, preflightToken string) (*cdkRecoverResp, error) {
 	payload := map[string]interface{}{
 		"redemption_token": redemptionToken,
 		"preflight_token":  preflightToken,
 		"confirmed":        true,
 	}
-	_, env, status, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/recover-subscription", deviceID, false, payload)
-	if err != nil && c.mode == "self_hosted" && status == http.StatusNotFound {
-		_, env, _, err = c.doJSON(ctx, http.MethodPost, "/api/v1/cdk/recover-subscription", deviceID, false, payload)
-	}
+	_, respPayload, _, nextCookie, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/recover-subscription", deviceID, cookie, false, payload)
 	if err != nil {
 		return nil, err
 	}
 	var out cdkRecoverResp
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(respPayload) > 0 {
+		if err := json.Unmarshal(respPayload, &out); err != nil {
 			return nil, errors.New("解析订阅解除响应失败")
 		}
 	}
+	out.SessionCookie = nextCookie
 	return &out, nil
 }
 
 type cdkRedeemResp struct {
-	ID                 int64  `json:"id"`
-	OrderID            int64  `json:"order_id"`
-	Status             string `json:"status"`
-	Stage              string `json:"stage"`
-	CDKStatus          string `json:"cdk_status"`
-	AsyncCardSelection bool   `json:"async_card_selection"`
-	Message            string `json:"message"`
+	ID                 int64          `json:"id"`
+	OrderID            int64          `json:"order_id"`
+	Status             string         `json:"status"`
+	Stage              string         `json:"stage"`
+	CDKStatus          string         `json:"cdk_status"`
+	AsyncCardSelection bool           `json:"async_card_selection"`
+	Message            string         `json:"message"`
+	Order              *cdkRedeemResp `json:"order"`
+	SessionCookie      string         `json:"-"`
 }
 
-func (c *cdkClient) Redeem(ctx context.Context, deviceID, redemptionToken, preflightToken, session, clientRequestID string) (*cdkRedeemResp, error) {
+func (c *cdkClient) Redeem(ctx context.Context, deviceID, cookie, redemptionToken, preflightToken, session, clientRequestID string) (*cdkRedeemResp, error) {
 	payload := map[string]interface{}{
 		"redemption_token":  redemptionToken,
 		"client_request_id": clientRequestID,
@@ -784,19 +979,33 @@ func (c *cdkClient) Redeem(ctx context.Context, deviceID, redemptionToken, prefl
 			"session": session,
 		}
 	}
-	_, env, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/redeem", deviceID, false, payload)
+	_, respPayload, _, nextCookie, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/redeem", deviceID, cookie, false, payload)
 	if err != nil {
 		return nil, err
 	}
 	var out cdkRedeemResp
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(respPayload) > 0 {
+		if err := json.Unmarshal(respPayload, &out); err != nil {
 			return nil, errors.New("解析提交充值响应失败")
 		}
+	}
+	if out.Order != nil {
+		inner := *out.Order
+		if inner.Message == "" {
+			inner.Message = out.Message
+		}
+		if inner.Status == "" {
+			inner.Status = out.Status
+		}
+		if inner.CDKStatus == "" {
+			inner.CDKStatus = out.CDKStatus
+		}
+		out = inner
 	}
 	if out.OrderID == 0 && out.ID > 0 {
 		out.OrderID = out.ID
 	}
+	out.SessionCookie = nextCookie
 	return &out, nil
 }
 
@@ -839,20 +1048,24 @@ type cdkResultResp struct {
 	Order           *cdkOrderSnapshot `json:"order"`
 	Events          []cdkOrderEvent   `json:"events"`
 	RedemptionToken string            `json:"redemption_token"`
+	SessionCookie   string            `json:"-"`
 }
 
-func parseResultEnvelope(env *cdkEnvelope) (*cdkResultResp, error) {
-	out := &cdkResultResp{RedemptionToken: env.RedemptionToken}
-	if len(env.Data) == 0 || string(env.Data) == "null" {
+func parseResultPayload(payload []byte, env *cdkEnvelope) (*cdkResultResp, error) {
+	out := &cdkResultResp{}
+	if env != nil {
+		out.RedemptionToken = env.RedemptionToken
+	}
+	if len(payload) == 0 || string(payload) == "null" {
 		return out, nil
 	}
-	if err := json.Unmarshal(env.Data, out); err != nil {
+	if err := json.Unmarshal(payload, out); err != nil {
 		return nil, errors.New("解析充值进度响应失败")
 	}
-	// Some endpoints place order fields directly under data instead of data.order.
+	// Some endpoints place order fields directly at top-level instead of under order.
 	if out.Order == nil {
 		var flat cdkOrderSnapshot
-		if json.Unmarshal(env.Data, &flat) == nil && (flat.Status != "" || flat.ID > 0 || flat.OrderID > 0) {
+		if json.Unmarshal(payload, &flat) == nil && (flat.Status != "" || flat.ID > 0 || flat.OrderID > 0) {
 			out.Order = &flat
 		}
 	}
@@ -862,27 +1075,56 @@ func parseResultEnvelope(env *cdkEnvelope) (*cdkResultResp, error) {
 	return out, nil
 }
 
-func (c *cdkClient) Result(ctx context.Context, deviceID, redemptionToken string) (*cdkResultResp, error) {
-	q := url.Values{}
-	q.Set("token", redemptionToken)
-	_, env, _, err := c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/result?"+q.Encode(), deviceID, false, nil)
+func (c *cdkClient) Result(ctx context.Context, deviceID, cookie, redemptionToken string) (*cdkResultResp, error) {
+	var (
+		payload    []byte
+		env        *cdkEnvelope
+		nextCookie string
+		status     int
+		err        error
+	)
+	if c.mode == "self_hosted" {
+		// cdk.popopu.cc expects POST /api/v1/cdk/result {"token": "..."} with session Cookie.
+		_, payload, env, nextCookie, status, err = c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/result", deviceID, cookie, false, map[string]string{
+			"token": redemptionToken,
+		})
+		if err != nil && status == http.StatusMethodNotAllowed {
+			q := url.Values{}
+			q.Set("token", redemptionToken)
+			_, payload, env, nextCookie, _, err = c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/result?"+q.Encode(), deviceID, cookie, false, nil)
+		}
+	} else {
+		q := url.Values{}
+		q.Set("token", redemptionToken)
+		_, payload, env, nextCookie, _, err = c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/result?"+q.Encode(), deviceID, cookie, false, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return parseResultEnvelope(env)
+	res, err := parseResultPayload(payload, env)
+	if err != nil {
+		return nil, err
+	}
+	res.SessionCookie = nextCookie
+	return res, nil
 }
 
-func (c *cdkClient) ResultByCode(ctx context.Context, deviceID, code string) (*cdkResultResp, error) {
+func (c *cdkClient) ResultByCode(ctx context.Context, deviceID, cookie, code string) (*cdkResultResp, error) {
 	if c.mode != "self_hosted" {
 		return nil, &CDKAPIError{HTTPStatus: http.StatusNotFound, ErrorCode: "UNSUPPORTED", SafeMessage: "当前模式不支持按卡密查单"}
 	}
 	q := url.Values{}
 	q.Set("code", code)
-	_, env, _, err := c.doJSON(ctx, http.MethodGet, "/api/v1/public/cdk/result-by-code?"+q.Encode(), deviceID, false, nil)
+	_, payload, env, nextCookie, _, err := c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/result-by-code?"+q.Encode(), deviceID, cookie, false, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseResultEnvelope(env)
+	res, err := parseResultPayload(payload, env)
+	if err != nil {
+		return nil, err
+	}
+	res.SessionCookie = nextCookie
+	return res, nil
 }
 
 // OpenAPIOrder queries the authoritative ZovoCard OpenAPI endpoint when an API key is configured.
@@ -891,11 +1133,11 @@ func (c *cdkClient) OpenAPIOrder(ctx context.Context, remoteOrderID int64) (*cdk
 		return nil, nil
 	}
 	path := fmt.Sprintf("/openapi/v1/gpt-direct/cdk-orders/%d", remoteOrderID)
-	_, env, _, err := c.doJSON(ctx, http.MethodGet, path, "", true, nil)
+	_, payload, env, _, _, err := c.doJSON(ctx, http.MethodGet, path, "", "", true, nil)
 	if err != nil {
 		return nil, err
 	}
-	return parseResultEnvelope(env)
+	return parseResultPayload(payload, env)
 }
 
 type cdkLookupResp struct {
@@ -915,48 +1157,26 @@ func (c *cdkClient) LookupCDK(ctx context.Context, code string) (*cdkLookupResp,
 	if c.mode != "self_hosted" {
 		return nil, nil
 	}
-	q := url.Values{}
-	q.Set("code", code)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/lookup/cdk?"+q.Encode(), nil)
+	// cdk.popopu.cc exposes POST /api/v1/lookup/cdk {"code": "..."}; fall back to GET if 405.
+	_, payload, _, _, status, err := c.doJSON(ctx, http.MethodPost, "/api/v1/lookup/cdk", "", "", false, map[string]string{
+		"code": code,
+	})
+	if err != nil && status == http.StatusMethodNotAllowed {
+		q := url.Values{}
+		q.Set("code", code)
+		_, payload, _, _, status, err = c.doJSON(ctx, http.MethodGet, "/api/v1/lookup/cdk?"+q.Encode(), "", "", false, nil)
+	}
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, &CDKAPIError{SafeMessage: "无法连接代充服务查询卡密状态", Retryable: true}
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	// Self-hosted site returns 404 when a CDK has never been redeemed/recorded there yet.
-	if resp.StatusCode == http.StatusNotFound {
-		return &cdkLookupResp{Found: false, Status: "unused", Used: false, CanResubmit: true}, nil
-	}
-	if resp.StatusCode >= 400 {
-		var errObj struct {
-			Error   string `json:"error"`
-			Msg     string `json:"msg"`
-			Message string `json:"message"`
+		var apiErr *CDKAPIError
+		if status == http.StatusNotFound || (errors.As(err, &apiErr) && strings.EqualFold(apiErr.ErrorCode, "cdk_lookup_not_found")) {
+			return &cdkLookupResp{Found: false, Status: "unused", Used: false, CanResubmit: true}, nil
 		}
-		_ = json.Unmarshal(raw, &errObj)
-		return nil, &CDKAPIError{
-			HTTPStatus:  resp.StatusCode,
-			SafeMessage: sanitizeUpstreamMessage("", firstNonEmpty(errObj.Msg, errObj.Message, errObj.Error), resp.StatusCode),
-			Retryable:   resp.StatusCode >= 500,
-		}
+		return nil, err
 	}
 	var out cdkLookupResp
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, errors.New("解析卡密状态失败")
-	}
-	// If wrapped inside {"code":0,"data":{...}}, unwrap cleanly too.
-	if out.Status == "" {
-		var env cdkEnvelope
-		if json.Unmarshal(raw, &env) == nil && len(env.Data) > 0 {
-			_ = json.Unmarshal(env.Data, &out)
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &out); err != nil {
+			return nil, errors.New("解析卡密状态失败")
 		}
 	}
 	out.Found = true
@@ -972,16 +1192,16 @@ type cdkNativeCaptchaParams struct {
 	ExpiresAtMS     int64           `json:"expires_at_ms"`
 }
 
-func (c *cdkClient) NativeCaptchaParams(ctx context.Context, deviceID, redemptionToken string) (*cdkNativeCaptchaParams, error) {
+func (c *cdkClient) NativeCaptchaParams(ctx context.Context, deviceID, cookie, redemptionToken string) (*cdkNativeCaptchaParams, error) {
 	q := url.Values{}
 	q.Set("token", redemptionToken)
-	_, env, _, err := c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/native-captcha/params?"+q.Encode(), deviceID, false, nil)
+	_, payload, _, _, _, err := c.doJSON(ctx, http.MethodGet, c.cdkPrefix()+"/native-captcha/params?"+q.Encode(), deviceID, cookie, false, nil)
 	if err != nil {
 		return nil, err
 	}
 	var out cdkNativeCaptchaParams
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &out); err != nil {
 			return nil, errors.New("解析安全验证参数失败")
 		}
 	}
@@ -1004,16 +1224,16 @@ type cdkNativeCaptchaComplete struct {
 	UserMessage  string `json:"user_message"`
 }
 
-func (c *cdkClient) NativeCaptchaComplete(ctx context.Context, deviceID, redemptionToken string) (*cdkNativeCaptchaComplete, error) {
-	_, env, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/native-captcha/complete", deviceID, false, map[string]string{
+func (c *cdkClient) NativeCaptchaComplete(ctx context.Context, deviceID, cookie, redemptionToken string) (*cdkNativeCaptchaComplete, error) {
+	_, payload, _, _, _, err := c.doJSON(ctx, http.MethodPost, c.cdkPrefix()+"/native-captcha/complete", deviceID, cookie, false, map[string]string{
 		"token": redemptionToken,
 	})
 	if err != nil {
 		return nil, err
 	}
 	var out cdkNativeCaptchaComplete
-	if len(env.Data) > 0 {
-		if err := json.Unmarshal(env.Data, &out); err != nil {
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &out); err != nil {
 			return nil, errors.New("解析验证提交响应失败")
 		}
 	}

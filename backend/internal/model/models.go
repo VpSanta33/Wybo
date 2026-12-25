@@ -438,6 +438,7 @@ type CardRedemption struct {
 	AttemptNo          int        `gorm:"not null;default:1" json:"attempt_no"`
 	ClientRequestID    string     `gorm:"size:80" json:"-"`
 	RedemptionToken    string     `gorm:"size:512" json:"-"`
+	UpstreamCookie     string     `gorm:"type:text" json:"-"`
 	TokenExpiresAt     *time.Time `json:"token_expires_at,omitempty"`
 	ProductType        string     `gorm:"size:32" json:"product_type"`
 	PlanKey            string     `gorm:"size:64" json:"plan_key"`

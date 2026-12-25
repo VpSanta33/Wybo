@@ -16,53 +16,81 @@ class ApiError extends Error {
   }
 }
 
+function withTimeoutSignal(
+  ms: number,
+  external?: AbortSignal | null,
+): { signal: AbortSignal; cleanup: () => void } {
+  if (external) {
+    return { signal: external, cleanup: () => {} };
+  }
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { signal: AbortSignal.timeout(ms), cleanup: () => {} };
+  }
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), ms);
+  return {
+    signal: ctrl.signal,
+    cleanup: () => window.clearTimeout(timer),
+  };
+}
+
 async function redeemApi<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
-    signal: options.signal ?? AbortSignal.timeout(40000),
-  });
-  let body: { code?: number; message?: string; error_code?: string; data?: T } | null = null;
+  const { signal, cleanup } = withTimeoutSignal(40000, options.signal);
   try {
-    body = await response.json();
-  } catch {
-    body = null;
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: { "Content-Type": "application/json", ...options.headers },
+      signal,
+    });
+    let body: { code?: number; message?: string; error_code?: string; data?: T } | null = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    if (!response.ok || !body || body.code !== 0) {
+      throw new ApiError(
+        body?.code ?? response.status,
+        body?.message ||
+          (response.status >= 500
+            ? "代充服务暂时繁忙，请稍后重试。"
+            : "兑换请求未能完成，请核对填写信息。"),
+        body?.error_code || "",
+      );
+    }
+    return body.data as T;
+  } finally {
+    cleanup();
   }
-  if (!response.ok || !body || body.code !== 0) {
-    throw new ApiError(
-      body?.code ?? response.status,
-      body?.message ||
-        (response.status >= 500
-          ? "代充服务暂时繁忙，请稍后重试。"
-          : "兑换请求未能完成，请核对填写信息。"),
-      body?.error_code || "",
-    );
-  }
-  return body.data as T;
 }
 
 export async function api<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...options.headers },
-    signal: options.signal ?? AbortSignal.timeout(10000),
-  });
-  if (!response.ok)
-    throw new Error(
-      response.status >= 500
-        ? "小铺暂时连接不上，请稍后再试。"
-        : "请求未能完成，请检查填写的信息。",
-    );
-  const body = await response.json();
-  if (body.code !== 0)
-    throw new ApiError(body.code, body.message || "请求失败，请稍后重试。");
-  return body.data as T;
+  const { signal, cleanup } = withTimeoutSignal(10000, options.signal);
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: { "Content-Type": "application/json", ...options.headers },
+      signal,
+    });
+    if (!response.ok)
+      throw new Error(
+        response.status >= 500
+          ? "小铺暂时连接不上，请稍后再试。"
+          : "请求未能完成，请检查填写的信息。",
+      );
+    const body = await response.json();
+    if (body.code !== 0)
+      throw new ApiError(body.code, body.message || "请求失败，请稍后重试。");
+    return body.data as T;
+  } finally {
+    cleanup();
+  }
 }
 
 export interface Catalog {
@@ -595,18 +623,24 @@ export async function startPayment(
   contact: string,
   paymentType = "",
 ): Promise<PaymentCheckout> {
-  const result = await api<PaymentCheckout>(
-    `/orders/${encodeURIComponent(orderNo)}/pay`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        gateway,
-        contact,
-        ...(paymentType ? { payment_type: paymentType } : {}),
-      }),
-      signal: AbortSignal.timeout(25000),
-    },
-  );
+  const { signal, cleanup } = withTimeoutSignal(25000);
+  let result: PaymentCheckout;
+  try {
+    result = await api<PaymentCheckout>(
+      `/orders/${encodeURIComponent(orderNo)}/pay`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          gateway,
+          contact,
+          ...(paymentType ? { payment_type: paymentType } : {}),
+        }),
+        signal,
+      },
+    );
+  } finally {
+    cleanup();
+  }
   if (
     result.type === "qr" &&
     (result.qr || /^https?:\/\//i.test(result.qr_image || ""))

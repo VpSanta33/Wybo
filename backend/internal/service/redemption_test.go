@@ -87,7 +87,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/public/cdk/preview":
+		case "/api/v1/cdk/preview":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -98,7 +98,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					"product":          "gpt",
 				},
 			})
-		case "/api/v1/public/cdk/preflight":
+		case "/api/v1/cdk/preflight":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -110,7 +110,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					"recovery_message":               "宽限期订阅待解除",
 				},
 			})
-		case "/api/v1/public/cdk/recover-subscription":
+		case "/api/v1/cdk/recover-subscription":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -124,7 +124,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					},
 				},
 			})
-		case "/api/v1/public/cdk/redeem":
+		case "/api/v1/cdk/redeem":
 			var req map[string]interface{}
 			_ = json.Unmarshal(body, &req)
 			mu.Lock()
@@ -139,7 +139,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					"async_card_selection": true,
 				},
 			})
-		case "/api/v1/public/cdk/result":
+		case "/api/v1/cdk/result":
 			mu.Lock()
 			resultCalls++
 			call := resultCalls
@@ -178,7 +178,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					},
 				},
 			})
-		case "/api/v1/public/cdk/native-captcha/params":
+		case "/api/v1/cdk/native-captcha/params":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -189,7 +189,7 @@ func TestDirectRedeemGPTFullLifecycleAndDeviceBinding(t *testing.T) {
 					"expiresAt":       time.Now().Add(180 * time.Second).UnixMilli(),
 				},
 			})
-		case "/api/v1/public/cdk/native-captcha/complete":
+		case "/api/v1/cdk/native-captcha/complete":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -333,7 +333,7 @@ func TestDirectRedeemClaudeAndGeminiDirectCredentialFlows(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/public/cdk/preview":
+		case "/api/v1/cdk/preview":
 			var req map[string]string
 			_ = json.Unmarshal(body, &req)
 			prod := "claude"
@@ -349,7 +349,7 @@ func TestDirectRedeemClaudeAndGeminiDirectCredentialFlows(t *testing.T) {
 					"plan":             prod + "_pro",
 				},
 			})
-		case "/api/v1/public/cdk/preflight":
+		case "/api/v1/cdk/preflight":
 			mu.Lock()
 			prefHits++
 			mu.Unlock()
@@ -361,7 +361,7 @@ func TestDirectRedeemClaudeAndGeminiDirectCredentialFlows(t *testing.T) {
 					"account_email": "bob@claude.test",
 				},
 			})
-		case "/api/v1/public/cdk/redeem":
+		case "/api/v1/cdk/redeem":
 			var req map[string]interface{}
 			_ = json.Unmarshal(body, &req)
 			mu.Lock()
@@ -555,7 +555,7 @@ func TestDirectRedeemRetryAndIdempotencySafety(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/public/cdk/preview":
+		case "/api/v1/cdk/preview":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -565,7 +565,7 @@ func TestDirectRedeemRetryAndIdempotencySafety(t *testing.T) {
 					"plan":             "gemini_pro",
 				},
 			})
-		case "/api/v1/public/cdk/redeem":
+		case "/api/v1/cdk/redeem":
 			var req map[string]interface{}
 			_ = json.Unmarshal(body, &req)
 			mu.Lock()
@@ -585,7 +585,7 @@ func TestDirectRedeemRetryAndIdempotencySafety(t *testing.T) {
 				"code": 0,
 				"data": map[string]interface{}{"id": 702, "status": "awaiting_card", "stage": "cdk_accepted"},
 			})
-		case "/api/v1/public/cdk/result":
+		case "/api/v1/cdk/result":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -653,7 +653,7 @@ func TestDirectRedeemRichPreflightAndBillingEnrichment(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/public/cdk/preview":
+		case "/api/v1/cdk/preview":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"data": map[string]interface{}{
@@ -663,7 +663,7 @@ func TestDirectRedeemRichPreflightAndBillingEnrichment(t *testing.T) {
 					"product":          "gpt",
 				},
 			})
-		case "/api/v1/public/cdk/preflight":
+		case "/api/v1/cdk/preflight":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code": 0,
 				"warnings": []map[string]interface{}{
@@ -793,5 +793,213 @@ func TestDirectRedeemRichPreflightAndBillingEnrichment(t *testing.T) {
 	}
 	if rec.AccountEmailMasked == "yngozze3588928@outlook.com" || !strings.Contains(rec.AccountEmailMasked, "*") {
 		t.Fatalf("expected masked email in DB, got %q", rec.AccountEmailMasked)
+	}
+}
+
+func TestSelfHostedCDKPopopuProtocolCookieFlatAndErrors(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		preflightCallNo int
+		gotResultMethod string
+		gotLookupMethod string
+		gotIncludeDet   bool
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/cdk/preview":
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			if req["code"] == "CDK-INVALID-400" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{
+						"code":        "not_found",
+						"message":     "The CDK request could not be completed.",
+						"reason_code": "cdk_invalid_request",
+					},
+				})
+				return
+			}
+			// Real cdk.popopu.cc sets HttpOnly session cookie and returns flat JSON without code/data wrapper.
+			http.SetCookie(w, &http.Cookie{Name: "cdk_session", Value: "sess_popopu_xyz", Path: "/", HttpOnly: true})
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"redemption_token": "rtok_flat_1",
+				"expires_at":       time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339),
+				"product":          "gpt",
+				"plan":             "plus",
+				"plan_flow":        "gpt_plus_direct",
+			})
+		case "/api/v1/cdk/preflight":
+			if !strings.Contains(r.Header.Get("Cookie"), "cdk_session=sess_popopu_xyz") {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{"code": "cdk_session_required", "message": "CDK session cookie required"},
+				})
+				return
+			}
+			var req struct {
+				Credential struct {
+					IncludeDetails bool `json:"include_details"`
+				} `json:"credential"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			gotIncludeDet = req.Credential.IncludeDetails
+			preflightCallNo++
+			call := preflightCallNo
+			mu.Unlock()
+			if call == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{
+						"code":          "preflight_account_blocked",
+						"blocking_code": "GPT_PLAN_ALREADY_ACTIVE",
+						"message":       "Account already has active plan",
+						"account_summary": map[string]interface{}{
+							"masked_account": "al***@example.com",
+							"plan":           "plus",
+							"status":         "active",
+						},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"preflight_token":      "pftok_flat_2",
+				"preflight_expires_at": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
+				"masked_account":       "bo***@example.com",
+				"eligibility": map[string]interface{}{
+					"allowed":       true,
+					"current_plan":  "free",
+					"current_state": "inactive",
+				},
+			})
+		case "/api/v1/cdk/redeem":
+			if !strings.Contains(r.Header.Get("Cookie"), "cdk_session=sess_popopu_xyz") {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{"code": "cdk_session_required", "message": "CDK session cookie required"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"order": map[string]interface{}{
+					"order_id": 888,
+					"status":   "awaiting_card",
+					"stage":    "cdk_accepted",
+				},
+			})
+		case "/api/v1/cdk/result":
+			mu.Lock()
+			gotResultMethod = r.Method
+			mu.Unlock()
+			if r.Method != http.MethodPost || !strings.Contains(r.Header.Get("Cookie"), "cdk_session=sess_popopu_xyz") {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{"code": "cdk_session_required", "message": "CDK session cookie required"},
+				})
+				return
+			}
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			if req["token"] != "rtok_flat_1" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error": map[string]interface{}{"code": "redemption_token_mismatch", "message": "token mismatch"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"order": map[string]interface{}{
+					"order_id":       888,
+					"status":         "completed",
+					"stage":          "completed",
+					"cdk_status":     "used",
+					"renewal_status": "cancelled",
+				},
+			})
+		case "/api/v1/lookup/cdk":
+			mu.Lock()
+			gotLookupMethod = r.Method
+			mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": map[string]interface{}{
+					"code":    "cdk_lookup_not_found",
+					"message": "no local observation for this CDK",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	})
+	ctx := context.Background()
+
+	// 1. Nested error object on invalid CDK must return clear CDK not found message, not generic fallback.
+	badOrder, badCard := setupDirectRedeemOrder(t, svc, "ChatGPT Plus Bad", "gpt", "CDK-INVALID-400", 0)
+	if _, err := svc.RedeemStartPreview(ctx, badOrder.OrderNo, badOrder.Contact, badCard.ID); err == nil || !strings.Contains(err.Error(), "未被代充服务识别") {
+		t.Fatalf("expected clear CDK not found error, got %v", err)
+	}
+
+	// 2. Full cookie-bound flat JSON lifecycle.
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus Flat", "gpt", "CDK-FLAT-100", 0)
+	prev, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if prev.Redemption.PlanKey != "plus" || prev.Redemption.ProductType != "gpt" {
+		t.Fatalf("unexpected flat preview: %+v", prev.Redemption)
+	}
+
+	// Ensure cookie is persisted encrypted, never plaintext.
+	var rec model.CardRedemption
+	if err := svc.db.Where("card_id = ?", card.ID).First(&rec).Error; err != nil {
+		t.Fatalf("load rec: %v", err)
+	}
+	if !strings.HasPrefix(rec.UpstreamCookie, "enc:v1:") || strings.Contains(rec.UpstreamCookie, "sess_popopu_xyz") {
+		t.Fatalf("expected encrypted upstream cookie, got %q", rec.UpstreamCookie)
+	}
+
+	// First preflight returns structured preflight_account_blocked error -> converted into ineligible preflight view.
+	pf1, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok1"}`)
+	if err != nil {
+		t.Fatalf("blocked preflight should return structured view, got err: %v", err)
+	}
+	if pf1.Eligible || pf1.CurrentPlan != "plus" || pf1.AccountEmailMasked != "al***@example.com" || !strings.Contains(pf1.BlockingReason, "有效会员订阅") {
+		t.Fatalf("unexpected blocked preflight view: %+v", pf1)
+	}
+	if !gotIncludeDet {
+		t.Fatalf("expected include_details=true on GPT self_hosted preflight")
+	}
+
+	// Second preflight succeeds with flat JSON + eligibility.allowed=true.
+	pf2, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok2"}`)
+	if err != nil || !pf2.Eligible || pf2.PreflightToken != "pftok_flat_2" || pf2.AccountEmailMasked != "bo***@example.com" {
+		t.Fatalf("unexpected flat preflight 2: %+v err=%v", pf2, err)
+	}
+
+	// Redeem with nested {"order":{...}} response and session cookie.
+	sub, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, pf2.PreflightToken, "")
+	if err != nil || !sub.InProgress || sub.Status != "awaiting_card" {
+		t.Fatalf("unexpected flat submit: %+v err=%v", sub, err)
+	}
+
+	// Sync uses POST /api/v1/cdk/result with session cookie and POST /api/v1/lookup/cdk (404 cdk_lookup_not_found ignored gracefully).
+	st, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil || !st.Succeeded || st.RenewalStatus != "cancelled" {
+		t.Fatalf("unexpected flat sync: %+v err=%v", st, err)
+	}
+	if gotResultMethod != http.MethodPost || gotLookupMethod != http.MethodPost {
+		t.Fatalf("expected POST for result & lookup on self_hosted, got result=%s lookup=%s", gotResultMethod, gotLookupMethod)
 	}
 }
