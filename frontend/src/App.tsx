@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   ArrowDown,
   ArrowLeft,
@@ -37,20 +44,22 @@ import { isProductPath } from "./metadata";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
 import {
-  ChristmasGarland,
-  ChristmasSnow,
-  SnowToggleButton,
-  useSnowToggle,
-} from "./ChristmasFX";
-import { paymentSession, closeCashierWindow, hasCashierWindow } from "./paymentSession";
+  paymentSession,
+  closeCashierWindow,
+  hasCashierWindow,
+} from "./paymentSession";
 
 function App() {
   const { site } = useSite();
-  const { snowEnabled, toggleSnow } = useSnowToggle();
-  const [listing, setListing] = useState<{ path: string; catalog: Catalog } | null>(null);
+  const [listing, setListing] = useState<{
+    path: string;
+    catalog: Catalog;
+  } | null>(null);
   const [info, setInfo] = useState<"help" | "terms" | "privacy" | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [toast, setToast] = useState("");
   const location = useLocation();
+  const navigate = useNavigate();
   const detail = isProductPath(location.pathname);
   const isShop = location.pathname === "/" || detail;
   const shopPath = isShop ? location.pathname : null;
@@ -58,13 +67,14 @@ function App() {
   const mainRef = useRef<HTMLElement>(null);
   const firstRoute = useRef(true);
   const visitPath = useRef("");
+
   useEffect(() => {
     const agent = new URLSearchParams(location.search).get("agent");
     if (agent) sessionStorage.setItem("wybo-agent", agent);
   }, [location.search]);
+
   useEffect(() => {
-    if (demoMode || visitPath.current === location.pathname)
-      return;
+    if (demoMode || visitPath.current === location.pathname) return;
     visitPath.current = location.pathname;
     void api("/visits", {
       method: "POST",
@@ -78,9 +88,13 @@ function App() {
   useEffect(() => {
     if (shopPath === null) return;
     const controller = new AbortController();
-    loadCatalog(controller.signal, shopPath === "/" ? undefined : shopPath.slice(3))
+    loadCatalog(
+      controller.signal,
+      shopPath === "/" ? undefined : shopPath.slice(3),
+    )
       .then((result) => {
-        if (!controller.signal.aborted) setListing({ path: shopPath, catalog: result });
+        if (!controller.signal.aborted)
+          setListing({ path: shopPath, catalog: result });
       })
       .catch(() => {});
     return () => controller.abort();
@@ -101,6 +115,24 @@ function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  function openQuickSearch() {
+    if (location.pathname !== "/") {
+      navigate("/");
+    }
+    setSearchOpen(true);
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openQuickSearch();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [location.pathname]);
+
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -115,37 +147,55 @@ function App() {
       key={location.pathname}
       detail={detail}
       catalog={catalog}
-      snowEnabled={snowEnabled}
-      onToggleSnow={toggleSnow}
+      searchOpen={searchOpen && location.pathname === "/"}
+      onCloseSearch={() => setSearchOpen(false)}
       onTerms={() => setInfo("terms")}
-      onHelp={() => setInfo("help")}
       onCopy={copy}
     />
   );
 
   return (
-    <div className="app-shell theme-christmas">
-      <ChristmasSnow enabled={snowEnabled} />
+    <div className="app-shell">
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
-      {!isShop && (
-        <header className="store-header-shell store-inner-header-shell">
-          <div className="store-header container">
+      <header className="b-header">
+        <div className="container">
+          <div className="b-header-bar">
             <SiteBrand />
-            <nav className="inner-nav" aria-label="主导航">
-              <NavLink to="/">选购商品</NavLink>
+            <nav className="b-nav" aria-label="主导航">
+              <NavLink to="/" end>
+                探索精选
+              </NavLink>
               <NavLink to="/orders">我的订单</NavLink>
               <NavLink to="/guide">购买指南</NavLink>
             </nav>
-            <div className="store-header-actions">
-              <SnowToggleButton enabled={snowEnabled} onToggle={toggleSnow} />
+            <div className="b-header-right">
+              <button
+                type="button"
+                className="b-pill-icon"
+                onClick={openQuickSearch}
+                aria-label="搜索商品 (Command+K)"
+              >
+                <Search size={15} aria-hidden="true" />
+                <span>搜索</span>
+                <span className="b-kbd" aria-hidden="true">
+                  ⌘K
+                </span>
+              </button>
               <ContactButton onClick={() => setInfo("help")} />
             </div>
           </div>
-          <ChristmasGarland />
-        </header>
-      )}
+          <nav className="b-mobile-nav" aria-label="移动端主导航">
+            <NavLink to="/" end>
+              探索精选
+            </NavLink>
+            <NavLink to="/orders">我的订单</NavLink>
+            <NavLink to="/guide">购买指南</NavLink>
+          </nav>
+        </div>
+      </header>
+
       <main id="main-content" ref={mainRef} tabIndex={-1}>
         {site.is_station === "true" && site.station_status !== "active" && (
           <p className="container store-paused-banner" role="status">
@@ -158,12 +208,7 @@ function App() {
           <Route path="/orders" element={<Orders onCopy={copy} />} />
           <Route
             path="/guide"
-            element={
-              <Guide
-                onHelp={() => setInfo("help")}
-                demo={demoMode}
-              />
-            }
+            element={<Guide onHelp={() => setInfo("help")} demo={demoMode} />}
           />
           <Route
             path="/guides/:slug"
@@ -185,10 +230,13 @@ function App() {
           />
         </Routes>
       </main>
+
       <footer className="store-footer container">
         <span>
           © {new Date().getFullYear()} {site.site_name}
-          {site.site_footer && <span className="footer-tagline">{site.site_footer}</span>}
+          {site.site_footer && (
+            <span className="footer-tagline">{site.site_footer}</span>
+          )}
         </span>
         <div>
           {site.station_apply_enabled === "true" &&
@@ -200,11 +248,12 @@ function App() {
             onClick={() => setInfo("help")}
             aria-haspopup="dialog"
           >
-            <Headphones size={17} aria-hidden="true" />
+            <Headphones size={16} aria-hidden="true" />
             <span>联系客服</span>
           </button>
         </div>
       </footer>
+
       {info && (
         <Modal
           title={
@@ -233,23 +282,27 @@ function App() {
               <SupportContacts placement="dialog" />
               <div className="help-links">
                 <Link to="/orders" onClick={() => setInfo(null)}>
-                  <PackageCheck size={22} />
+                  <PackageCheck size={20} />
                   <span>
                     <strong>订单与卡密</strong>
                     <small>查询订单、继续支付与领取卡密</small>
                   </span>
-                  <ChevronRight size={18} />
+                  <ChevronRight size={17} />
                 </Link>
                 <Link to="/guide" onClick={() => setInfo(null)}>
-                  <ShoppingBag size={22} />
+                  <ShoppingBag size={20} />
                   <span>
                     <strong>购买指南</strong>
                     <small>从选购到收卡，一步一步来</small>
                   </span>
-                  <ChevronRight size={18} />
+                  <ChevronRight size={17} />
                 </Link>
               </div>
-              {demoMode && <p className="soft-note">当前为演示预览，订单不会扣款，也不会发放真实卡密。</p>}
+              {demoMode && (
+                <p className="soft-note">
+                  当前为演示预览，订单不会扣款，也不会发放真实卡密。
+                </p>
+              )}
             </>
           ) : (
             <div className="legal-copy">
@@ -289,6 +342,7 @@ function App() {
           )}
         </Modal>
       )}
+
       <div
         className={`toast ${toast ? "toast-visible" : ""}`}
         role="status"
@@ -296,7 +350,7 @@ function App() {
       >
         {toast && (
           <>
-            <CheckCircle2 size={18} />
+            <CheckCircle2 size={17} />
             {toast}
           </>
         )}
@@ -322,22 +376,34 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
   useEffect(() => {
     const number = new URLSearchParams(location.search).get("order_no") || "";
     const stateContact: unknown = location.state?.paymentContact;
-    const proof = typeof stateContact === "string" ? stateContact : paymentSession(number)?.contact;
+    const proof =
+      typeof stateContact === "string"
+        ? stateContact
+        : paymentSession(number)?.contact;
     if (!number || !proof) return;
     const controller = new AbortController();
     setOrderNo(number);
     setContact(proof);
     setBusy(true);
-    queryOrder(number, proof, controller.signal).then((next) => {
-      if (!controller.signal.aborted) setOrder(next);
-    }).catch((e) => {
-      if (!controller.signal.aborted) setError(e.message);
-    }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    queryOrder(number, proof, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setOrder(next);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
     return () => controller.abort();
   }, [location.search, location.state]);
 
   useEffect(() => {
-    if (order && ["paid", "completed", "refunded"].includes(order.status) && closeCashierWindow(order.order_no)) {
+    if (
+      order &&
+      ["paid", "completed", "refunded"].includes(order.status) &&
+      closeCashierWindow(order.order_no)
+    ) {
       window.focus();
     }
   }, [order?.order_no, order?.status]);
@@ -351,18 +417,34 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
       !order ||
       busy ||
       cancelBusy ||
-      (!["pending", "paid"].includes(order.status) && !(order.status === "closed" && hasCashierWindow(order.order_no)))
+      (!["pending", "paid"].includes(order.status) &&
+        !(order.status === "closed" && hasCashierWindow(order.order_no)))
     )
       return;
     const ctrl = new AbortController();
     let fetching = false;
     const refresh = async () => {
-      if (order.status === "closed" && (!paymentSession(order.order_no) || Date.now() - Date.parse(order.expired_at || order.created_at) > 30 * 60 * 1000)) return;
-      if ((document.visibilityState !== "visible" && !hasCashierWindow(order.order_no)) || fetching) return;
+      if (
+        order.status === "closed" &&
+        (!paymentSession(order.order_no) ||
+          Date.now() - Date.parse(order.expired_at || order.created_at) >
+            30 * 60 * 1000)
+      )
+        return;
+      if (
+        (document.visibilityState !== "visible" &&
+          !hasCashierWindow(order.order_no)) ||
+        fetching
+      )
+        return;
       fetching = true;
       try {
         if (["pending", "closed"].includes(order.status)) {
-          await checkOrderPayment(order.order_no, order.contact || "", ctrl.signal).catch(() => {});
+          await checkOrderPayment(
+            order.order_no,
+            order.contact || "",
+            ctrl.signal,
+          ).catch(() => {});
         }
         const current = await queryOrder(
           order.order_no,
@@ -406,6 +488,7 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
       setBusy(false);
     }
   }
+
   async function cancel() {
     if (!order || !window.confirm("确认取消这笔待支付订单吗？")) return;
     setCancelBusy(true);
@@ -423,38 +506,39 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
       setCancelBusy(false);
     }
   }
+
   return (
     <section className="container inner-page order-page">
       <Link to="/" className="back-link">
         <ArrowLeft size={16} />
-        返回商店
+        返回探索精选
       </Link>
       <div className="page-intro">
         <h1>
           我的订单 <Sparkles size={22} aria-hidden="true" />
         </h1>
-        <p>查询付款状态、领取卡密，找到对应的兑换入口。</p>
+        <p>查询付款状态、领取卡密，并查看对应的自助兑换指引。</p>
       </div>
       <div className="order-page-layout">
         <div className="order-query-column">
           <div className={`query-card ${order ? "has-result" : ""}`}>
             <div className="query-card-heading">
-              <span className="benefit-icon lavender">
+              <span className="benefit-icon">
                 <PackageCheck size={22} />
               </span>
               <div>
                 <h2>{order ? "已找到你的订单" : "查询订单"}</h2>
                 <p>
                   {order
-                    ? "卡密和兑换入口见查询结果"
-                    : "凭订单号与下单联系方式查询"}
+                    ? "卡密和兑换入口见右侧详情"
+                    : "凭订单号与下单联系方式免登录查询"}
                 </p>
               </div>
             </div>
             {error && <ErrorMessage>{error}</ErrorMessage>}
             <details className="order-query-form" open={!order}>
               <summary>
-                查询其他订单<span>展开查询表单</span>
+                查询其他订单<span>展开表单</span>
               </summary>
               <form onSubmit={lookup}>
                 <div className="form-field">
@@ -543,7 +627,9 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
                 ))}
               </div>
             ) : (
-              <p>这里会显示本浏览器最近创建的订单。</p>
+              <p className="muted" style={{ marginTop: 10 }}>
+                这里会显示本浏览器最近创建的订单。
+              </p>
             )}
             <p className="order-aside-note">
               <ShieldCheck size={14} aria-hidden="true" />
@@ -551,6 +637,7 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
             </p>
           </details>
         </div>
+
         <section
           className={`query-result-card ${!order ? "is-empty" : ""}`}
           aria-label="订单查询结果"
@@ -615,8 +702,8 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
   const steps = [
     {
       icon: ShoppingBag,
-      title: "选择商品套餐",
-      text: "在商品类目中切换所需产品，确认套餐规格、适用范围与兑换说明。",
+      title: "挑选心仪商品",
+      text: "在橱窗点击任意品牌卡片，在抽屉中对比套餐规格、适用范围与兑换说明。",
     },
     {
       icon: Mail,
@@ -638,35 +725,28 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
     <section className="container inner-page guide-page">
       <Link to="/" className="back-link">
         <ArrowLeft size={16} />
-        返回商店
+        返回探索精选
       </Link>
       <div className="page-intro">
-        <h1>
-          四步完成选购与收货<span>·</span>
-        </h1>
+        <h1>四步完成选购与收货</h1>
         <p>从选择套餐到领取卡密，流程清晰透明，随时可查。</p>
       </div>
       <div className="guide-steps">
         {steps.map((step, i) => (
           <article key={step.title}>
-            <span className="step-number">{i + 1}</span>
+            <span className="step-number">0{i + 1}</span>
             <div className="step-icon">
-              <step.icon size={31} strokeWidth={1.4} />
+              <step.icon size={28} strokeWidth={1.6} />
             </div>
             <h2>{step.title}</h2>
             <p>{step.text}</p>
-            {i < 3 && (
-              <ArrowRight className="step-arrow" size={21} aria-hidden="true" />
-            )}
           </article>
         ))}
       </div>
       <div className="guide-preview-note">
         <Sparkles size={19} />
         <p>
-          <strong>
-            {demo ? "演示预览说明" : "请妥善保管订单凭证"}
-          </strong>
+          <strong>{demo ? "演示预览说明" : "请妥善保管订单凭证"}</strong>
           {demo
             ? "当前样例商品可创建演示订单，不会产生真实付款。演示订单只在当前标签页内有效，刷新后可以重新体验。"
             : "订单号和下单时填写的联系方式是找回卡密的凭证。付款完成后，请返回订单查询页刷新状态，卡密以实际到账结果为准。"}
@@ -679,7 +759,11 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
           </div>
           <div className="guide-topic-grid">
             {topicGuides.map((g) => (
-              <Link className="guide-topic-card" key={g.slug} to={`/guides/${g.slug}`}>
+              <Link
+                className="guide-topic-card"
+                key={g.slug}
+                to={`/guides/${g.slug}`}
+              >
                 <strong>{g.short_title}</strong>
                 <p>{g.description}</p>
                 <span>
@@ -696,7 +780,7 @@ function Guide({ onHelp, demo }: { onHelp: () => void; demo: boolean }) {
       </div>
       <Faq items={faqs} />
       <div className="guide-bottom">
-        <Headphones size={28} aria-hidden="true" />
+        <Headphones size={26} aria-hidden="true" />
         <div>
           <h2>还有其他疑问？</h2>
           <p>联系店铺客服，或进入订单查询页申请售后。</p>

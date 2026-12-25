@@ -11,7 +11,6 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { api, demoMode } from "./api";
 import { useDocumentMetadata } from "./metadata";
-import { SantaHatBadge } from "./ChristmasFX";
 
 const defaults: Record<string, string> = {
   site_name: "泡泡铺",
@@ -129,7 +128,6 @@ export function SiteBrand() {
     <Link className="store-brand" to="/" aria-label={site.site_name + "首页"}>
       <span className="store-brand-logo-wrap">
         <SiteLogo url={site.site_logo} />
-        <SantaHatBadge />
       </span>
       <span className="store-wordmark">
         <strong title={site.site_name}>{site.site_name}</strong>
