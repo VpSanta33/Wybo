@@ -143,7 +143,7 @@ server {
         expires 1y;
         add_header Cache-Control "public, immutable";
     }
-    location ~ ^/(?:$|guide/?$|guides(?:/|$)|p(?:/|$)|robots[.]txt$|sitemap[.]xml$) {
+    location ~ ^/(?:$|guide/?$|guides(?:/|$)|p(?:/|$)|robots[.]txt$|sitemap[.]xml$|bigejia[.]json$) {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;

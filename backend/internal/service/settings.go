@@ -16,7 +16,7 @@ import (
 var allowedSettings = map[string]bool{
 	"site_name": true, "site_brand": true, "site_seo_title": true, "site_logo": true, "site_favicon": true, "site_footer": true, "site_desc": true, "announcement": true,
 	"customer_service": true, "support_qq_group": true, "support_qq": true, "support_telegram": true, "support_whatsapp": true,
-	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true,
+	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true, "bigejia_enabled": true,
 	"cdk_redeem_mode": true, "cdk_redeem_base_url": true, "cdk_reminder_enabled": true, "cdk_reminder_delay_minutes": true, "zovocard_api_key": true,
 	"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret_key": true,
 	"backup_retention_days": true, "runtime_alert_email": true, "stock_threshold": true, "stock_alert_email": true, "backup_interval_hours": true, "reconcile_enabled": true,
@@ -91,7 +91,22 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["cdk_redeem_base_url"] = s.setting("cdk_redeem_base_url", defaultCDKRedeemBaseURL)
 	m["cdk_reminder_enabled"] = s.setting("cdk_reminder_enabled", "true")
 	m["cdk_reminder_delay_minutes"] = s.setting("cdk_reminder_delay_minutes", "15")
+	m["bigejia_enabled"] = s.setting("bigejia_enabled", "true")
 	return m, nil
+}
+
+// BigejiaEnabled reports whether /bigejia.json price feed is publicly served.
+func (s *Service) BigejiaEnabled() bool {
+	return s.setting("bigejia_enabled", "true") != "false"
+}
+
+// StockThreshold returns the configured low-stock warning threshold (default 5).
+func (s *Service) StockThreshold() int {
+	n, err := strconv.Atoi(strings.TrimSpace(s.setting("stock_threshold", "5")))
+	if err != nil || n < 0 {
+		return 5
+	}
+	return n
 }
 func (s *Service) UpdateSettings(values map[string]string) error {
 	for k, v := range values {
@@ -137,8 +152,8 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		if k == "site_seo_title" && (utf8.RuneCountInString(v) > 120 || strings.ContainsFunc(v, unicode.IsControl)) {
 			return errors.New("首页 SEO 标题最多 120 个字，不能包含换行或控制字符")
 		}
-		if (k == "turnstile_enabled" || k == "station_apply_enabled") && v != "true" && v != "false" {
-			return errors.New("人机验证开关无效")
+		if (k == "turnstile_enabled" || k == "station_apply_enabled" || k == "bigejia_enabled") && v != "true" && v != "false" {
+			return errors.New("开关配置无效")
 		}
 		if k == "cdk_redeem_mode" && v != "" && v != "self_hosted" && v != "zovocard" {
 			return errors.New("站内代充模式仅支持自托管站 (self_hosted) 或 ZovoCard 直连 (zovocard)")

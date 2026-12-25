@@ -35,6 +35,7 @@ const tabs = [
       ...supportChannels.map(({ key }) => key),
       "site_footer",
       "default_redeem_url",
+      "bigejia_enabled",
     ],
   },
   {
@@ -443,6 +444,21 @@ function SettingsForm({
                     "未单独设置兑换地址的商品使用此入口，订单页和发货邮件同步生效；留空关闭默认入口。",
                     "url",
                   )}
+                  <Field
+                    label="比个价价目表（/bigejia.json）"
+                    hint={`开启后在 ${((v.site_url || window.location.origin).replace(/\/$/, ""))}/bigejia.json 自动提供 bigejia.v1 实时价目表（CNY、同步库存状态）；关闭后返回 404 即下架。`}
+                  >
+                    <label className="a-check">
+                      <input
+                        type="checkbox"
+                        checked={v.bigejia_enabled !== "false"}
+                        onChange={(e) =>
+                          set("bigejia_enabled", e.target.checked ? "true" : "false")
+                        }
+                      />
+                      <span>公开输出 /bigejia.json 价目表</span>
+                    </label>
+                  </Field>
                 </div>
               </section>
             </>

@@ -30,6 +30,7 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 	}
 	pages.Match([]string{"GET", "HEAD"}, "/robots.txt", h.Robots)
 	pages.Match([]string{"GET", "HEAD"}, "/sitemap.xml", h.Sitemap)
+	pages.Match([]string{"GET", "HEAD"}, "/bigejia.json", h.BigejiaFeed)
 	peer := r.Group("/api/v1/peer")
 	peer.Use(middleware.RateLimit(300, time.Minute))
 	peer.POST("/callback/:id", h.PeerCallback)

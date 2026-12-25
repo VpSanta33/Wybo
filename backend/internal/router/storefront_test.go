@@ -370,3 +370,147 @@ func TestStorefrontTopicGuidesAndSitemap(t *testing.T) {
 		t.Fatalf("unexpected /api/v1/guides/codex-credits response: %+v", detailResp)
 	}
 }
+
+func TestBigejiaPriceFeed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "bigejia.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	must(err)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	_ = db.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error
+	must(model.AutoMigrate(db))
+
+	cfg := &config.Config{}
+	cfg.Server.PublicHost, cfg.Server.StationRoot, cfg.Server.Mode = "shop.example.test", "example.test", "release"
+	cfg.Server.FrontendIndex = filepath.Join(dir, "index.html")
+	cfg.Upload.Dir = dir
+	svc := service.New(db, cfg, zap.NewNop())
+	must(svc.UpdateSettings(map[string]string{
+		"site_name":       "泡泡铺",
+		"site_url":        "https://shop.example.test",
+		"stock_threshold": "5",
+	}))
+
+	cat, err := svc.CreateCategory("AI 会员", 0)
+	must(err)
+	pInStock := model.Product{Name: "ChatGPT Plus 1个月 直充", CategoryID: cat.ID, PriceCents: 12800, DeliveryMode: model.DeliveryAuto, Stock: 12, Enabled: true, Sort: 1}
+	pLowStock := model.Product{Name: "SuperGrok 1个月", CategoryID: cat.ID, PriceCents: 18950, DeliveryMode: model.DeliveryAuto, Stock: 3, Enabled: true, Sort: 2}
+	pOutStock := model.Product{Name: "Claude Pro 1个月", CategoryID: cat.ID, PriceCents: 15000, DeliveryMode: model.DeliveryAuto, Stock: 0, Enabled: true, Sort: 3}
+	pManual := model.Product{Name: "手工代充套餐", CategoryID: cat.ID, PriceCents: 9999, DeliveryMode: model.DeliveryManual, Stock: 0, Enabled: true, Sort: 4}
+	pPending := model.Product{Name: "待定价商品", CategoryID: cat.ID, PriceCents: 0, DeliveryMode: model.DeliveryAuto, Stock: 5, Enabled: true, Sort: 5}
+	pDisabled := model.Product{Name: "已下架商品", CategoryID: cat.ID, PriceCents: 5000, DeliveryMode: model.DeliveryAuto, Stock: 5, Enabled: false, Sort: 6}
+	for _, p := range []*model.Product{&pInStock, &pLowStock, &pOutStock, &pManual, &pPending, &pDisabled} {
+		must(db.Create(p).Error)
+	}
+	must(db.Model(&pDisabled).Update("enabled", false).Error)
+
+	station := model.Station{Slug: "sub", SiteName: "分站小铺", SiteBrand: "Sub", Status: "active", Email: "sub@example.test"}
+	_, err = svc.CreateStation(&station, 0, 0)
+	must(err)
+	must(svc.SaveStationProduct(station.ID, model.StationProduct{ProductID: pInStock.ID, WholesaleCents: 10000, RetailCents: 13800, Authorized: true, Listed: true}, true))
+
+	r := New(db, cfg, zap.NewNop())
+	doReq := func(method, host, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://"+host+path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s%s: got %d, want %d", method, host, path, w.Code, want)
+		}
+		return w
+	}
+
+	// HEAD works cleanly
+	head := doReq("HEAD", "shop.example.test", "/bigejia.json", 200)
+	if !strings.Contains(head.Header().Get("Content-Type"), "application/json") || head.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("unexpected HEAD headers: %v", head.Header())
+	}
+
+	// Main store feed matches bigejia.v1 spec
+	w := doReq("GET", "shop.example.test", "/bigejia.json", 200)
+	if len(w.Body.Bytes()) > 1024*1024 {
+		t.Fatalf("bigejia.json exceeds 1MB: %d", len(w.Body.Bytes()))
+	}
+	var feed struct {
+		Format   string `json:"format"`
+		Name     string `json:"name"`
+		Currency string `json:"currency"`
+		Items    []struct {
+			ID     string  `json:"id"`
+			Title  string  `json:"title"`
+			Price  float64 `json:"price"`
+			Status string  `json:"status"`
+			Stock  *int    `json:"stock"`
+			URL    string  `json:"url"`
+		} `json:"items"`
+	}
+	must(json.Unmarshal(w.Body.Bytes(), &feed))
+	if feed.Format != "bigejia.v1" || feed.Name != "泡泡铺" || feed.Currency != "CNY" {
+		t.Fatalf("unexpected feed envelope: %+v", feed)
+	}
+	if len(feed.Items) != 4 {
+		t.Fatalf("expected 4 priced enabled items, got %d: %+v", len(feed.Items), feed.Items)
+	}
+	byTitle := map[string]int{}
+	for i, it := range feed.Items {
+		byTitle[it.Title] = i
+	}
+	if it := feed.Items[byTitle[pInStock.Name]]; it.Price != 128 || it.Status != "in_stock" || it.Stock == nil || *it.Stock != 12 || it.URL != fmt.Sprintf("https://shop.example.test/p/%d", pInStock.ID) {
+		t.Fatalf("unexpected in_stock item: %+v", it)
+	}
+	if it := feed.Items[byTitle[pLowStock.Name]]; it.Price != 189.5 || it.Status != "low_stock" || it.Stock == nil || *it.Stock != 3 {
+		t.Fatalf("unexpected low_stock item: %+v", it)
+	}
+	if it := feed.Items[byTitle[pOutStock.Name]]; it.Price != 150 || it.Status != "out_of_stock" || it.Stock != nil {
+		t.Fatalf("unexpected out_of_stock item: %+v", it)
+	}
+	if it := feed.Items[byTitle[pManual.Name]]; it.Price != 99.99 || it.Status != "in_stock" || it.Stock != nil {
+		t.Fatalf("unexpected manual item: %+v", it)
+	}
+
+	// Sub-station gets station name, retail price, and authorized items only
+	subW := doReq("GET", "sub.example.test", "/bigejia.json", 200)
+	var subFeed struct {
+		Name  string `json:"name"`
+		Items []struct {
+			Price float64 `json:"price"`
+			URL   string  `json:"url"`
+		} `json:"items"`
+	}
+	must(json.Unmarshal(subW.Body.Bytes(), &subFeed))
+	if subFeed.Name != "分站小铺" || len(subFeed.Items) != 1 || subFeed.Items[0].Price != 138 || subFeed.Items[0].URL != fmt.Sprintf("https://sub.example.test/p/%d", pInStock.ID) {
+		t.Fatalf("unexpected sub-station feed: %+v", subFeed)
+	}
+
+	// Paused station returns 404
+	must(svc.SetStationStatus(station.ID, "paused"))
+	doReq("GET", "sub.example.test", "/bigejia.json", 404)
+
+	// Disabling bigejia_enabled removes the feed (404), re-enabling restores it (200)
+	must(svc.UpdateSettings(map[string]string{"bigejia_enabled": "false"}))
+	doReq("GET", "shop.example.test", "/bigejia.json", 404)
+	must(svc.UpdateSettings(map[string]string{"bigejia_enabled": "true"}))
+	doReq("GET", "shop.example.test", "/bigejia.json", 200)
+
+	// Cap at 500 items max even when catalog has > 500 products
+	must(db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<520)
+INSERT INTO products (category_id,name,enabled,price_cents,delivery_mode,stock) SELECT 1,'批量商品 ' || n,1,1000,'auto',10 FROM seq`).Error)
+	capW := doReq("GET", "shop.example.test", "/bigejia.json", 200)
+	if len(capW.Body.Bytes()) > 1024*1024 {
+		t.Fatalf("500-item feed exceeds 1MB: %d", len(capW.Body.Bytes()))
+	}
+	must(json.Unmarshal(capW.Body.Bytes(), &feed))
+	if len(feed.Items) != 500 {
+		t.Fatalf("expected cap at 500 items, got %d", len(feed.Items))
+	}
+}
