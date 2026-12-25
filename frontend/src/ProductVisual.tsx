@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { IslandVisual } from "./Illustrations";
-import { productBrand, productTier } from "./productBrands";
+import { productBrand, productBrandByImage, productTier } from "./productBrands";
 import type { Product } from "./data";
 
 export function BrandImage({
@@ -77,7 +77,8 @@ export default function ProductVisual({
   product: Product;
   variant: number;
 }) {
-  const brand = productBrand(product.name);
+  const brand = productBrandByImage(product.cover) ?? productBrand(product.name);
+  const isBuiltinBrandCover = Boolean(product.cover?.startsWith("/brands/"));
   const artwork = brand ? (
     <div className={`brand-visual visual-brand-${brand.id}`}>
       <div className="brand-visual-logo">
@@ -95,7 +96,7 @@ export default function ProductVisual({
   ) : (
     <IslandVisual variant={variant} />
   );
-  return product.cover ? (
+  return product.cover && !isBuiltinBrandCover ? (
     <CoverImage
       key={product.cover}
       src={product.cover}

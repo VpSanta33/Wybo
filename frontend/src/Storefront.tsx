@@ -180,12 +180,15 @@ function BoutiqueEmblem({
   const [failed, setFailed] = useState(false);
   const brand = productBrand(name);
   if (cover && !failed) {
+    const isBrandSvg = cover.startsWith("/brands/");
     return (
       <img
-        className="cover-thumb"
+        className={isBrandSvg ? "brand-glyph" : "cover-thumb"}
         src={cover}
         alt=""
         aria-hidden="true"
+        width={isBrandSvg ? size : undefined}
+        height={isBrandSvg ? size : undefined}
         onError={() => setFailed(true)}
       />
     );
@@ -1151,7 +1154,7 @@ export default function Storefront({
 
   // ============ DIRECT PRODUCT DETAIL ROUTE (/p/:id) ============
   if (detail) {
-    const aura = product ? brandAura(product.name, 0) : brandAura("", 0);
+    const aura = product ? brandAura(product.name, 0, product.cover) : brandAura("", 0);
     const matchedSlug = product ? matchGuideSlugForProduct(product.name) : "";
     const matchedGuide = matchedSlug
       ? topicGuides.find((g) => g.slug === matchedSlug)
@@ -1383,7 +1386,7 @@ export default function Storefront({
             (p.featured || isProductFresh(p, demo, hasOlderCatalog)),
         );
         const best = highlighted ?? stats.best;
-        const aura = brandAura(best?.name || cat.name, idx);
+        const aura = brandAura(best?.name || cat.name, idx, best?.cover);
         const catIsNew = list.some((p) =>
           isProductFresh(p, demo, hasOlderCatalog),
         );
@@ -1423,7 +1426,7 @@ export default function Storefront({
       return 0;
     });
     return sorted.slice(0, 3).map((p, idx) => {
-      const aura = brandAura(p.name, idx);
+      const aura = brandAura(p.name, idx, p.cover);
       return {
         key: `prod-${p.id}`,
         categoryId: p.category_id,
@@ -1768,7 +1771,7 @@ export default function Storefront({
                   const list = productsByCategory.get(cat.id) ?? [];
                   const stats = getCategoryStats(list);
                   const best = stats.best;
-                  const aura = brandAura(best?.name || cat.name, index);
+                  const aura = brandAura(best?.name || cat.name, index, best?.cover);
                   const hasDirect = list.some((p) => p.direct_redeem);
                   const catIsNew = list.some((p) =>
                     isProductFresh(p, demo, hasOlderCatalog),
@@ -1911,7 +1914,7 @@ export default function Storefront({
                 const isPend = pricePending(p);
                 const isOut =
                   !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
-                const aura = brandAura(p.name, index);
+                const aura = brandAura(p.name, index, p.cover);
                 const prodIsNew = isProductFresh(p, demo, hasOlderCatalog);
                 const modeLabel = isOut
                   ? "补货中"
@@ -2147,7 +2150,7 @@ export default function Storefront({
       {drawerOpen &&
         product &&
         (() => {
-          const aura = brandAura(product.name, 0);
+          const aura = brandAura(product.name, 0, product.cover);
           const brand = productBrand(product.name);
           const modalNode = (
             <div
@@ -2352,7 +2355,7 @@ export default function Storefront({
           <div className="b-search-list">
             {searchMatches.length ? (
               searchMatches.map((item, idx) => {
-                const aura = brandAura(item.name, idx);
+                const aura = brandAura(item.name, idx, item.cover);
                 return (
                   <button
                     type="button"

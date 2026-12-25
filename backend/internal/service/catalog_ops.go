@@ -24,7 +24,7 @@ func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
 			return errors.New("请上传有效的商品图片")
 		}
 		// Existing remote covers remain editable until the merchant replaces them.
-		if !validGatewayLogo(value) {
+		if !validProductCover(value) {
 			p, err := s.GetProduct(id)
 			if err != nil || p.Cover != value {
 				return errors.New("请上传有效的商品图片")

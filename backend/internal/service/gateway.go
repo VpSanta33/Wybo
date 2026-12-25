@@ -14,9 +14,14 @@ import (
 )
 
 var gatewayLogoPath = regexp.MustCompile(`^/uploads/[A-Za-z0-9_-]+\.(png|jpg|jpeg|gif)$`)
+var builtinBrandLogoPath = regexp.MustCompile(`^/brands/[a-z0-9-]+\.svg$`)
 
 func validGatewayLogo(value string) bool {
 	return value == "" || (len(value) <= 255 && gatewayLogoPath.MatchString(value))
+}
+
+func validProductCover(value string) bool {
+	return validGatewayLogo(value) || (len(value) <= 255 && builtinBrandLogoPath.MatchString(value))
 }
 
 func validGatewayDisplayName(value string) bool {

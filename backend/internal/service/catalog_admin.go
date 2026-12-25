@@ -78,7 +78,7 @@ func (s *Service) CreateProduct(p *model.Product) error {
 	if p.DeliveryMode != model.DeliveryAuto && p.DeliveryMode != model.DeliveryManual {
 		return errors.New("请选择自动发货或手工发货")
 	}
-	if !validGatewayLogo(p.Cover) {
+	if !validProductCover(p.Cover) {
 		return errors.New("请上传有效的商品图片")
 	}
 	p.RedeemURL = strings.TrimSpace(p.RedeemURL)

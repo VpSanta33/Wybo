@@ -5,7 +5,7 @@ export interface ProductBrand {
   match?: RegExp;
 }
 
-const brands: ProductBrand[] = [
+export const productBrands: ProductBrand[] = [
   // OpenAI specific products first so they don't fall back to generic ChatGPT.
   { id: "codex", name: "Codex", image: "/brands/codex.svg", match: /\bcodex/i },
   { id: "sora", name: "Sora", image: "/brands/sora.svg", match: /\bsora\b/i },
@@ -183,9 +183,14 @@ const brands: ProductBrand[] = [
 
 export function productBrand(name: string) {
   const normalized = name.toLowerCase();
-  return brands.find((brand) =>
+  return productBrands.find((brand) =>
     brand.match ? brand.match.test(name) : normalized.includes(brand.id),
   );
+}
+
+export function productBrandByImage(image?: string) {
+  if (!image) return undefined;
+  return productBrands.find((brand) => brand.image === image);
 }
 
 export function productTier(name: string) {
@@ -376,8 +381,8 @@ const fallbackAuras: BrandAura[] = [
   },
 ];
 
-export function brandAura(name: string, index = 0): BrandAura {
-  const brand = productBrand(name);
+export function brandAura(name: string, index = 0, cover?: string): BrandAura {
+  const brand = productBrandByImage(cover) ?? productBrand(name);
   if (brand && brandAuras[brand.id]) return brandAuras[brand.id];
   const base = fallbackAuras[Math.abs(index) % fallbackAuras.length];
   if (brand) {

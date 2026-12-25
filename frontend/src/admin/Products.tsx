@@ -14,6 +14,11 @@ import {
   Upload,
 } from "lucide-react";
 import { BrandImage } from "../ProductVisual";
+import {
+  productBrand,
+  productBrandByImage,
+  productBrands,
+} from "../productBrands";
 import { useAccess } from "./access";
 import { Modal } from "../components";
 import {
@@ -37,20 +42,21 @@ import {
 
 function ProductPicture({ name, cover }: { name: string; cover?: string }) {
   const [failed, setFailed] = useState(false);
-  return cover && !failed ? (
-    <img
-      src={cover}
-      alt={`${name || "商品"}图片`}
-      onError={() => setFailed(true)}
-    />
-  ) : (
-    <>
-      <BrandImage name={name} />
-      {!name.match(/chatgpt|claude|grok|gemini|youtube|spotify|notion/i) && (
-        <ImagePlus size={24} />
-      )}
-    </>
-  );
+  if (cover && !failed) {
+    const isBrandSvg = cover.startsWith("/brands/");
+    return (
+      <img
+        className={isBrandSvg ? "brand-image" : undefined}
+        src={cover}
+        alt={`${name || "商品"}图片`}
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  if (productBrand(name)) {
+    return <BrandImage name={name} />;
+  }
+  return <ImagePlus size={24} />;
 }
 
 export function ProductEditor({
@@ -76,6 +82,8 @@ export function ProductEditor({
   );
   const [description, setDescription] = useState(product?.description || "");
   const [cover, setCover] = useState(product?.cover || "");
+  const [brandPickerOpen, setBrandPickerOpen] = useState(false);
+  const [brandQuery, setBrandQuery] = useState("");
   const [deliveryMode, setDeliveryMode] = useState(
     product?.delivery_mode || "auto",
   );
@@ -233,13 +241,22 @@ export function ProductEditor({
             </div>
             <div>
               <div className="a-catalog-actions">
+                <button
+                  type="button"
+                  className={`a-button ${brandPickerOpen ? "primary" : ""}`}
+                  disabled={busy || uploading}
+                  onClick={() => setBrandPickerOpen((v) => !v)}
+                >
+                  <Tags size={15} />
+                  {brandPickerOpen ? "收起内置图标" : "选择内置图标"}
+                </button>
                 <label className="a-button a-logo-upload">
                   {uploading ? (
                     <LoaderCircle size={15} className="spin" />
                   ) : (
                     <Upload size={15} />
                   )}
-                  {uploading ? "上传中…" : cover ? "更换图片" : "上传图片"}
+                  {uploading ? "上传中…" : cover ? "上传自定义" : "上传图片"}
                   <input
                     type="file"
                     aria-label="上传商品图片"
@@ -259,15 +276,65 @@ export function ProductEditor({
                     disabled={busy || uploading}
                     onClick={() => setCover("")}
                   >
-                    恢复品牌图片
+                    恢复自动匹配
                   </button>
                 )}
               </div>
               <p className="a-hint">
-                PNG / JPG / GIF，最大 2 MB；上传后预览，保存商品后生效。
+                {(() => {
+                  const picked = productBrandByImage(cover);
+                  if (picked) {
+                    return `已选用内置品牌图标：${picked.name}，保存商品后生效。`;
+                  }
+                  const matched = !cover ? productBrand(name) : undefined;
+                  if (matched) {
+                    return `已按商品名自动匹配：${matched.name}；也可手动选择内置图标或上传自定义图片。`;
+                  }
+                  return `内置 ${productBrands.length} 个品牌图标（含 GitHub Copilot 等），或上传 PNG / JPG / GIF（最大 2 MB）。`;
+                })()}
               </p>
             </div>
           </div>
+          {brandPickerOpen && (
+            <div className="a-brand-picker">
+              <input
+                type="search"
+                className="a-brand-picker-search"
+                placeholder="筛选内置图标，例如 GitHub Copilot、ChatGPT、Claude、Cursor…"
+                value={brandQuery}
+                onChange={(e) => setBrandQuery(e.target.value)}
+              />
+              <div className="a-brand-picker-grid">
+                {productBrands
+                  .filter((b) => {
+                    const q = brandQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      b.name.toLowerCase().includes(q) ||
+                      b.id.toLowerCase().includes(q) ||
+                      Boolean(b.match?.test(q))
+                    );
+                  })
+                  .map((b) => {
+                    const active = cover === b.image;
+                    return (
+                      <button
+                        type="button"
+                        key={b.id}
+                        className={`a-brand-picker-item ${active ? "is-selected" : ""}`}
+                        onClick={() => {
+                          setCover(b.image);
+                          setBrandPickerOpen(false);
+                        }}
+                      >
+                        <img src={b.image} alt="" width={20} height={20} />
+                        <span>{b.name}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
         <Field
           label="发货方式"
