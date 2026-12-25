@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  BellRing,
   BookOpen,
   Check,
   CheckCircle2,
@@ -26,6 +27,7 @@ import {
   PackageCheck,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -39,6 +41,7 @@ import {
   agentCode,
   api,
   createOrder,
+  subscribeProductAlert,
   track,
   type Catalog,
   type PaymentGateway,
@@ -85,6 +88,27 @@ const MONO_BRAND_IDS = new Set([
   "mimo",
   "manus",
 ]);
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const DISMISSED_NEW_KEY = "popo-dismissed-new-v1";
+
+function safeHttpUrl(url?: string) {
+  const clean = (url || "").trim();
+  return /^https?:\/\//i.test(clean) ? clean : "";
+}
+
+function isProductFresh(
+  p: Product,
+  demo: boolean,
+  hasOlderCatalog: boolean,
+): boolean {
+  if (p.is_new) return true;
+  if (demo || !hasOlderCatalog || !p.created_at) return false;
+  const ts = Date.parse(p.created_at);
+  return (
+    Number.isFinite(ts) && ts <= Date.now() && Date.now() - ts <= SEVEN_DAYS_MS
+  );
+}
 
 function categoryIcon(name: string) {
   if (/影音|音乐|video|spotify|youtube/i.test(name)) return Headphones;
@@ -231,10 +255,37 @@ export default function Storefront({
     { id: number; name: string; price_cents: number }[]
   >([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [dismissedNewId, setDismissedNewId] = useState<number>(() => {
+    try {
+      return Number(sessionStorage.getItem(DISMISSED_NEW_KEY) || "0") || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [restockEmail, setRestockEmail] = useState("");
+  const [restockBusy, setRestockBusy] = useState(false);
+  const [restockError, setRestockError] = useState("");
+  const [restockSavedId, setRestockSavedId] = useState<number | null>(null);
+  const [restockSavedMsg, setRestockSavedMsg] = useState("");
+  const [subEmail, setSubEmail] = useState("");
+  const [subBusy, setSubBusy] = useState(false);
+  const [subError, setSubError] = useState("");
+  const [subDoneMsg, setSubDoneMsg] = useState("");
   const resultRef = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const demo = catalog?.demo ?? true;
+  const tgChannelUrl = safeHttpUrl(
+    catalog?.site?.tg_channel_url || site.tg_channel_url,
+  );
+  const hasOlderCatalog = useMemo(() => {
+    const now = Date.now();
+    return (catalog?.products ?? []).some((p) => {
+      if (!p.created_at) return false;
+      const ts = Date.parse(p.created_at);
+      return Number.isFinite(ts) && now - ts > SEVEN_DAYS_MS;
+    });
+  }, [catalog]);
   const topicGuides = usePublicGuides(!demo);
   const catalogError =
     catalog && !catalog.demo && !catalog.site ? catalog.notice : "";
@@ -417,6 +468,60 @@ export default function Storefront({
     setCheckoutStep("form");
     setError("");
     setOrder(null);
+  }
+
+  async function submitRestockAlert(event: FormEvent) {
+    event.preventDefault();
+    if (!product || restockBusy) return;
+    const addr = restockEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) {
+      setRestockError("请填写完整的邮箱地址，例如 you@example.com");
+      return;
+    }
+    setRestockBusy(true);
+    setRestockError("");
+    try {
+      const res = await subscribeProductAlert(addr, "restock", product.id);
+      setRestockEmail(addr);
+      setRestockSavedId(product.id);
+      setRestockSavedMsg(res.message || "已登记到货提醒，补货后第一时间邮件通知你。");
+    } catch (e) {
+      setRestockError(
+        e instanceof Error ? e.message : "提交失败，请稍后重试。",
+      );
+    } finally {
+      setRestockBusy(false);
+    }
+  }
+
+  async function submitGlobalSubscription(event: FormEvent) {
+    event.preventDefault();
+    if (subBusy) return;
+    const addr = subEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) {
+      setSubError("请填写完整的邮箱地址，例如 you@example.com");
+      return;
+    }
+    setSubBusy(true);
+    setSubError("");
+    try {
+      const res = await subscribeProductAlert(addr, "all");
+      setSubDoneMsg(res.message || "订阅成功！上新与热门补货将第一时间通知你。");
+      setSubEmail("");
+    } catch (e) {
+      setSubError(e instanceof Error ? e.message : "订阅失败，请稍后重试。");
+    } finally {
+      setSubBusy(false);
+    }
+  }
+
+  function dismissNewBar(productId: number) {
+    setDismissedNewId(productId);
+    try {
+      sessionStorage.setItem(DISMISSED_NEW_KEY, String(productId));
+    } catch {
+      /* Storage may be restricted in private browsing. */
+    }
   }
 
   function chooseProduct(p: Product) {
@@ -666,11 +771,88 @@ export default function Storefront({
           : `确认订单 · ¥${money(estimate.totalCents)}`;
 
     return (
-      <form
-        id="store-order-form"
-        onSubmit={reviewOrder}
-        style={{ display: "flex", flexDirection: "column", gap: 16 }}
-      >
+      <>
+        {soldOut && (
+          <form
+            className="popo-restock-box"
+            onSubmit={submitRestockAlert}
+            noValidate
+          >
+            <div className="popo-restock-head">
+              <span className="popo-restock-ico" aria-hidden="true">
+                <BellRing size={16} />
+              </span>
+              <div>
+                <strong>暂时售罄 · 补货第一时间通知你</strong>
+                <small>
+                  留下邮箱，{product.name} 现货补齐后立即发邮件提醒你。
+                </small>
+              </div>
+            </div>
+            {restockSavedId === product.id ? (
+              <p className="popo-restock-ok" role="status">
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>{restockSavedMsg}</span>
+              </p>
+            ) : (
+              <>
+                <div className="popo-restock-row">
+                  <label className="sr-only" htmlFor="restock-alert-email">
+                    接收补货提醒的邮箱
+                  </label>
+                  <input
+                    id="restock-alert-email"
+                    type="email"
+                    autoComplete="email"
+                    maxLength={128}
+                    placeholder="输入邮箱接收补货提醒"
+                    value={restockEmail}
+                    disabled={restockBusy}
+                    onChange={(e) => {
+                      setRestockEmail(e.target.value);
+                      setRestockError("");
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="popo-restock-btn"
+                    disabled={restockBusy}
+                  >
+                    {restockBusy ? (
+                      <LoaderCircle size={14} className="spin" />
+                    ) : (
+                      <BellRing size={14} />
+                    )}
+                    <span>{restockBusy ? "登记中…" : "到货通知我"}</span>
+                  </button>
+                </div>
+                {restockError && (
+                  <p className="popo-restock-err" role="alert">
+                    {restockError}
+                  </p>
+                )}
+              </>
+            )}
+            {tgChannelUrl && (
+              <a
+                className="popo-restock-tg"
+                href={tgChannelUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Send size={12} aria-hidden="true" />
+                <span>或加入 Telegram 通知频道获取即时补货播报</span>
+                <ArrowUpRight size={12} aria-hidden="true" />
+              </a>
+            )}
+          </form>
+        )}
+
+        <form
+          id="store-order-form"
+          onSubmit={reviewOrder}
+          style={{ display: "flex", flexDirection: "column", gap: 16 }}
+        >
         {inDrawer && activeCategoryProducts.length > 1 && (
           <fieldset className="b-tier-fieldset">
             <legend>
@@ -962,7 +1144,8 @@ export default function Storefront({
             </p>
           </>
         )}
-      </form>
+        </form>
+      </>
     );
   }
 
@@ -1010,19 +1193,24 @@ export default function Storefront({
                   <span className="b-cover-ring outer" aria-hidden="true" />
                   <span className="b-cover-ring" aria-hidden="true" />
                   <div className="b-detail-identity">
-                    <span
-                      className="b-glass-kicker"
-                      style={{ color: aura.kickerColor }}
-                    >
-                      <PackageCheck size={14} aria-hidden="true" />
-                      {product.direct_redeem
-                        ? "站内直充"
-                        : product.delivery_mode === "manual"
-                          ? "手工发货"
-                          : "自动发卡"}
-                      {" · "}
-                      {productTier(product.name)}
-                    </span>
+                    <div className="popo-detail-kicker-row">
+                      <span
+                        className="b-glass-kicker"
+                        style={{ color: aura.kickerColor }}
+                      >
+                        <PackageCheck size={14} aria-hidden="true" />
+                        {product.direct_redeem
+                          ? "站内直充"
+                          : product.delivery_mode === "manual"
+                            ? "手工发货"
+                            : "自动发卡"}
+                        {" · "}
+                        {productTier(product.name)}
+                      </span>
+                      {isProductFresh(product, demo, hasOlderCatalog) && (
+                        <span className="popo-new-tag">NEW 上新</span>
+                      )}
+                    </div>
                     <h1>{product.name}</h1>
                     <div className="b-detail-price">
                       {pendingPrice ? "待定价" : `¥${money(product.price_cents)}`}
@@ -1137,14 +1325,50 @@ export default function Storefront({
     );
   }, [catalog, filterCatId, productsByCategory, onlyInStock]);
 
+  const newArrivalSpotlight = useMemo(() => {
+    const candidates = (catalog?.products ?? []).filter(
+      (p) =>
+        !pricePending(p) &&
+        (p.delivery_mode === "manual" || p.stock > 0) &&
+        (isProductFresh(p, demo, hasOlderCatalog) || p.featured),
+    );
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => {
+      const aNew = isProductFresh(a, demo, hasOlderCatalog) ? 1 : 0;
+      const bNew = isProductFresh(b, demo, hasOlderCatalog) ? 1 : 0;
+      const aFeat = a.featured ? 1 : 0;
+      const bFeat = b.featured ? 1 : 0;
+      if (aNew !== bNew) return bNew - aNew;
+      if (aFeat !== bFeat) return bFeat - aFeat;
+      return b.id - a.id;
+    });
+    return candidates[0];
+  }, [catalog, demo, hasOlderCatalog]);
+
   const deckEntries = useMemo(() => {
     if (categories.length >= 2) {
       const ranked = [...categories].sort((a, b) => {
-        const sa = getCategoryStats(productsByCategory.get(a.id) ?? []);
-        const sb = getCategoryStats(productsByCategory.get(b.id) ?? []);
+        const listA = productsByCategory.get(a.id) ?? [];
+        const listB = productsByCategory.get(b.id) ?? [];
+        const sa = getCategoryStats(listA);
+        const sb = getCategoryStats(listB);
         const aAvail = !sa.allSoldOut && !sa.allPending ? 1 : 0;
         const bAvail = !sb.allSoldOut && !sb.allPending ? 1 : 0;
         if (aAvail !== bAvail) return bAvail - aAvail;
+        const aFeat = listA.some((p) => p.featured) ? 1 : 0;
+        const bFeat = listB.some((p) => p.featured) ? 1 : 0;
+        if (aFeat !== bFeat) return bFeat - aFeat;
+        const aNew = listA.some((p) =>
+          isProductFresh(p, demo, hasOlderCatalog),
+        )
+          ? 1
+          : 0;
+        const bNew = listB.some((p) =>
+          isProductFresh(p, demo, hasOlderCatalog),
+        )
+          ? 1
+          : 0;
+        if (aNew !== bNew) return bNew - aNew;
         const aDirect = sa.best?.direct_redeem ? 1 : 0;
         const bDirect = sb.best?.direct_redeem ? 1 : 0;
         return bDirect - aDirect;
@@ -1152,8 +1376,17 @@ export default function Storefront({
       return ranked.slice(0, 3).map((cat, idx) => {
         const list = productsByCategory.get(cat.id) ?? [];
         const stats = getCategoryStats(list);
-        const best = stats.best;
+        const highlighted = list.find(
+          (p) =>
+            !pricePending(p) &&
+            (p.delivery_mode === "manual" || p.stock > 0) &&
+            (p.featured || isProductFresh(p, demo, hasOlderCatalog)),
+        );
+        const best = highlighted ?? stats.best;
         const aura = brandAura(best?.name || cat.name, idx);
+        const catIsNew = list.some((p) =>
+          isProductFresh(p, demo, hasOlderCatalog),
+        );
         return {
           key: `cat-${cat.id}`,
           categoryId: cat.id,
@@ -1168,6 +1401,7 @@ export default function Storefront({
           priceCents: stats.minPrice,
           allPending: stats.allPending,
           multiTier: list.length > 1,
+          isNew: catIsNew,
           deliveryBadge: best?.direct_redeem
             ? "站内直充"
             : stats.hasManual && stats.totalStock === 0
@@ -1179,7 +1413,16 @@ export default function Storefront({
         };
       });
     }
-    return (catalog?.products ?? []).slice(0, 3).map((p, idx) => {
+    const sorted = [...(catalog?.products ?? [])].sort((a, b) => {
+      const aFeat = a.featured ? 1 : 0;
+      const bFeat = b.featured ? 1 : 0;
+      if (aFeat !== bFeat) return bFeat - aFeat;
+      const aNew = isProductFresh(a, demo, hasOlderCatalog) ? 1 : 0;
+      const bNew = isProductFresh(b, demo, hasOlderCatalog) ? 1 : 0;
+      if (aNew !== bNew) return bNew - aNew;
+      return 0;
+    });
+    return sorted.slice(0, 3).map((p, idx) => {
       const aura = brandAura(p.name, idx);
       return {
         key: `prod-${p.id}`,
@@ -1193,6 +1436,7 @@ export default function Storefront({
         priceCents: p.price_cents,
         allPending: pricePending(p),
         multiTier: false,
+        isNew: isProductFresh(p, demo, hasOlderCatalog),
         deliveryBadge: p.direct_redeem
           ? "站内直充"
           : p.delivery_mode === "manual"
@@ -1203,7 +1447,7 @@ export default function Storefront({
         aura,
       };
     });
-  }, [categories, productsByCategory, catalog]);
+  }, [categories, productsByCategory, catalog, demo, hasOlderCatalog]);
 
   const safeDeckIdx = deckEntries.length
     ? deckIdx % deckEntries.length
@@ -1211,6 +1455,50 @@ export default function Storefront({
 
   return (
     <div className="container popo-main">
+      {/* Dismissible New-Arrival Capsule Bar */}
+      {newArrivalSpotlight && dismissedNewId !== newArrivalSpotlight.id && (
+        <div className="popo-new-bar" role="region" aria-label="新品上架提醒">
+          <button
+            type="button"
+            className="popo-new-bar-main"
+            onClick={() =>
+              openDrawerFor(
+                newArrivalSpotlight.category_id,
+                newArrivalSpotlight.id,
+              )
+            }
+          >
+            <span className="popo-new-pill">
+              <Sparkles size={11} aria-hidden="true" />
+              NEW 上新
+            </span>
+            <strong className="popo-new-bar-name">
+              {newArrivalSpotlight.name}
+            </strong>
+            <span className="popo-new-bar-meta">
+              ¥{money(newArrivalSpotlight.price_cents)} ·{" "}
+              {newArrivalSpotlight.direct_redeem
+                ? "站内直充"
+                : newArrivalSpotlight.delivery_mode === "manual"
+                  ? "手工发货"
+                  : "自动发卡"}
+            </span>
+            <span className="popo-new-bar-cta">
+              立即查看
+              <ArrowRight size={13} aria-hidden="true" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="popo-new-bar-close"
+            onClick={() => dismissNewBar(newArrivalSpotlight.id)}
+            aria-label="关闭上新提示条"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Signature Split Hero: Editorial Copy + Interactive Fanned Wallet Deck */}
       <section className="popo-hero" aria-labelledby="market-name">
         <div className="popo-hero-copy">
@@ -1304,7 +1592,10 @@ export default function Storefront({
                     )}
                     <div className="wp-top">
                       <span>{entry.edition}</span>
-                      <span className="wp-badge">{entry.deliveryBadge}</span>
+                      <span className="wp-top-badges">
+                        {entry.isNew && <span className="wp-new-pill">NEW</span>}
+                        <span className="wp-badge">{entry.deliveryBadge}</span>
+                      </span>
                     </div>
                     <div className="wp-mid">
                       <div className="wp-brand-row">
@@ -1479,6 +1770,9 @@ export default function Storefront({
                   const best = stats.best;
                   const aura = brandAura(best?.name || cat.name, index);
                   const hasDirect = list.some((p) => p.direct_redeem);
+                  const catIsNew = list.some((p) =>
+                    isProductFresh(p, demo, hasOlderCatalog),
+                  );
                   const modeLabel = stats.allSoldOut
                     ? "补货中"
                     : hasDirect
@@ -1519,7 +1813,14 @@ export default function Storefront({
                           <span>
                             {aura.maker} · {String(index + 1).padStart(2, "0")}
                           </span>
-                          <span className="popo-ticket-mode">{modeLabel}</span>
+                          <span className="popo-ticket-meta-right">
+                            {catIsNew && (
+                              <span className="popo-new-tag">NEW</span>
+                            )}
+                            <span className="popo-ticket-mode">
+                              {modeLabel}
+                            </span>
+                          </span>
                         </div>
                         <div className="popo-ticket-title-row">
                           <span className="popo-ticket-monogram">
@@ -1611,6 +1912,7 @@ export default function Storefront({
                 const isOut =
                   !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
                 const aura = brandAura(p.name, index);
+                const prodIsNew = isProductFresh(p, demo, hasOlderCatalog);
                 const modeLabel = isOut
                   ? "补货中"
                   : p.direct_redeem
@@ -1649,7 +1951,12 @@ export default function Storefront({
                         <span>
                           {aura.maker} · {productTier(p.name)}
                         </span>
-                        <span className="popo-ticket-mode">{modeLabel}</span>
+                        <span className="popo-ticket-meta-right">
+                          {prodIsNew && (
+                            <span className="popo-new-tag">NEW</span>
+                          )}
+                          <span className="popo-ticket-mode">{modeLabel}</span>
+                        </span>
                       </div>
                       <div className="popo-ticket-title-row">
                         <span className="popo-ticket-monogram">
@@ -1746,6 +2053,93 @@ export default function Storefront({
               </div>
             </section>
           )}
+          {/* Homepage New-Arrival & Restock Notify Strip */}
+          <section
+            className="popo-notify-strip"
+            aria-labelledby="notify-strip-title"
+          >
+            <div className="popo-notify-copy">
+              <span className="popo-notify-eyebrow">
+                <BellRing size={12} aria-hidden="true" />
+                NEW ARRIVALS & RESTOCK
+              </span>
+              <h2 id="notify-strip-title">不错过新品上架与限量补货</h2>
+              <p>
+                新的 AI 会员直充上架或热门套餐现货补齐时发邮件通知你，随时一键退订，不发垃圾信息。
+              </p>
+            </div>
+            <div className="popo-notify-actions">
+              {subDoneMsg ? (
+                <div className="popo-notify-done" role="status">
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  <span>{subDoneMsg}</span>
+                </div>
+              ) : (
+                <form
+                  className="popo-notify-form"
+                  onSubmit={submitGlobalSubscription}
+                  noValidate
+                >
+                  <label className="sr-only" htmlFor="notify-strip-email">
+                    接收新品与补货通知的邮箱
+                  </label>
+                  <div className="popo-notify-input-wrap">
+                    <Mail size={15} aria-hidden="true" />
+                    <input
+                      id="notify-strip-email"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={128}
+                      placeholder="输入邮箱，新品上架第一时间通知"
+                      value={subEmail}
+                      disabled={subBusy}
+                      onChange={(e) => {
+                        setSubEmail(e.target.value);
+                        setSubError("");
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="popo-btn-primary popo-notify-submit"
+                    disabled={subBusy}
+                  >
+                    {subBusy ? (
+                      <>
+                        <LoaderCircle size={14} className="spin" />
+                        <span>订阅中…</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellRing size={14} aria-hidden="true" />
+                        <span>订阅通知</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+              {subError && (
+                <p className="popo-notify-err" role="alert">
+                  {subError}
+                </p>
+              )}
+              {tgChannelUrl && (
+                <div className="popo-notify-tg-row">
+                  <span>偏好即时推送？</span>
+                  <a
+                    className="popo-tg-pill"
+                    href={tgChannelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Send size={13} aria-hidden="true" />
+                    <span>加入 Telegram 通知频道</span>
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+            </div>
+          </section>
         </>
       )}
 

@@ -20,6 +20,7 @@ const defaults: Record<string, string> = {
   site_favicon: "",
   site_desc: "数字商品、会员服务与兑换码，支持在线下单和订单查询。",
   site_footer: "",
+  tg_channel_url: "",
 };
 const SiteContext = createContext({
   site: defaults,

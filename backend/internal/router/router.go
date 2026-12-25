@@ -79,6 +79,8 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 		api.GET("/pay/return", h.PayReturn)
 
 		api.POST("/events", middleware.RateLimit(60, time.Minute), h.RecordFunnel)
+		api.POST("/subscriptions", middleware.RateLimit(12, time.Minute), h.SubscribeProductAlert)
+		api.GET("/subscriptions/unsubscribe", h.UnsubscribeProductAlert)
 
 		api.POST("/station/apply", middleware.RateLimit(3, time.Hour), h.StationApply)
 		api.POST("/station/activate", middleware.RateLimit(8, time.Minute), h.StationActivate)
@@ -226,6 +228,11 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 			admin.PUT("/settings", h.AdminUpdateSettings)
 			admin.POST("/settings/image", h.AdminSiteImage)
 			admin.POST("/settings/bark/test", middleware.RateLimit(3, time.Minute), h.AdminTestBark)
+			admin.POST("/settings/telegram/test", middleware.RateLimit(3, time.Minute), h.AdminTestTelegram)
+			admin.GET("/broadcasts", h.AdminBroadcastOverview)
+			admin.POST("/broadcasts/telegram", middleware.RateLimit(6, time.Minute), h.AdminBroadcastTelegram)
+			admin.POST("/broadcasts/email", middleware.RateLimit(3, time.Minute), h.AdminBroadcastEmail)
+			admin.DELETE("/broadcasts/subscribers/:id", h.AdminDeleteSubscriber)
 			admin.POST("/upload", h.AdminUpload)
 		}
 	}

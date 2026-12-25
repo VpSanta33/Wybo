@@ -23,6 +23,7 @@ func (h *Handler) AdminUpdateProduct(c *gin.Context) {
 		"price_cents": true, "original_price_cents": true, "redeem_url": true,
 		"cost_cents":   true,
 		"redeem_guide": true, "direct_redeem": true, "redeem_product_hint": true,
+		"is_new": true, "featured": true,
 		"sort": true, "enabled": true,
 		"delivery_mode": true,
 	}

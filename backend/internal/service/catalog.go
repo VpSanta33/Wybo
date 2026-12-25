@@ -179,6 +179,7 @@ func (s *Service) SiteInfo() map[string]string {
 		"support_qq":         "",
 		"support_telegram":   "",
 		"support_whatsapp":   "",
+		"tg_channel_url":     "",
 	}
 	var rows []model.Setting
 	if err := s.db.Find(&rows).Error; err == nil {

@@ -84,6 +84,8 @@ export function ProductEditor({
   const [redeemUrl, setRedeemUrl] = useState(product?.redeem_url || "");
   const [directRedeem, setDirectRedeem] = useState(product?.direct_redeem ?? false);
   const [redeemHint, setRedeemHint] = useState(product?.redeem_product_hint || "auto");
+  const [isNew, setIsNew] = useState(product?.is_new ?? false);
+  const [featured, setFeatured] = useState(product?.featured ?? false);
   const [enabled, setEnabled] = useState(product?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -113,6 +115,8 @@ export function ProductEditor({
           redeem_url: redeemUrl.trim(),
           direct_redeem: deliveryMode === "auto" ? directRedeem : false,
           redeem_product_hint: deliveryMode === "auto" && directRedeem ? redeemHint : "",
+          is_new: isNew,
+          featured,
           enabled,
         }),
       });
@@ -350,14 +354,32 @@ export function ProductEditor({
             onChange={(e) => setGuide(e.target.value)}
           />
         </Field>
-        <label className="a-check">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-          />
-          在前台上架销售
-        </label>
+        <div className="a-product-flags">
+          <label className="a-check">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            在前台上架销售
+          </label>
+          <label className="a-check">
+            <input
+              type="checkbox"
+              checked={isNew}
+              onChange={(e) => setIsNew(e.target.checked)}
+            />
+            标记为「上新 NEW」（前台展示上新角标与顶部速报条）
+          </label>
+          <label className="a-check">
+            <input
+              type="checkbox"
+              checked={featured}
+              onChange={(e) => setFeatured(e.target.checked)}
+            />
+            首屏卡组置顶主推（优先展示在首页右侧通行证正面）
+          </label>
+        </div>
         <div className="a-form-actions">
           <button
             type="button"
@@ -578,7 +600,11 @@ export default function Products({
                           />
                         </span>
                         <div>
-                          <strong>{p.name}</strong>
+                          <strong>
+                            {p.name}
+                            {p.is_new && <span className="a-mini-tag is-new">NEW</span>}
+                            {p.featured && <span className="a-mini-tag is-pin">置顶</span>}
+                          </strong>
                           <small>
                             {c.data?.find((c) => c.id === p.category_id)
                               ?.name || "未分类"}{" "}

@@ -667,3 +667,31 @@ export function track(kind: "visit" | "select", product_id = 0) {
     body: JSON.stringify({ ...data, kind, product_id }),
   }).catch(() => {});
 }
+
+export async function subscribeProductAlert(
+  email: string,
+  kind: "all" | "restock",
+  productId = 0,
+): Promise<{ subscribed: boolean; kind: string; message: string }> {
+  if (demoMode) {
+    return {
+      subscribed: true,
+      kind,
+      message:
+        kind === "restock"
+          ? "演示模式：已登记到货提醒（正式站点将在补货时发送邮件）。"
+          : "演示模式：已登记上新提醒（正式站点将在上新时发送邮件）。",
+    };
+  }
+  return api<{ subscribed: boolean; kind: string; message: string }>(
+    "/subscriptions",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        email: email.trim(),
+        kind,
+        product_id: kind === "restock" ? productId : 0,
+      }),
+    },
+  );
+}

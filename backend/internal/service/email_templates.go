@@ -229,3 +229,127 @@ func buildUnredeemedReminderEmail(shopName, baseURL string, o model.Order, produ
 	)
 	return subject, textBody, htmlBody
 }
+
+func buildNewArrivalEmail(shopName, baseURL, tgChannelURL, title, summary, unsubURL string, products []model.Product) (subject, textBody, htmlBody string) {
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		cleanTitle = "新品上架与补货通知"
+	}
+	subject = cleanTitle + " · " + shopName
+
+	var tb strings.Builder
+	fmt.Fprintf(&tb, "%s\n\n", cleanTitle)
+	if strings.TrimSpace(summary) != "" {
+		fmt.Fprintf(&tb, "%s\n\n", strings.TrimSpace(summary))
+	}
+	for i, p := range products {
+		priceText := fmt.Sprintf("¥%.2f", float64(p.PriceCents)/100)
+		mode := "自动发卡"
+		if p.DirectRedeem {
+			mode = "站内直充"
+		} else if p.DeliveryMode == model.DeliveryManual {
+			mode = "手工发货"
+		}
+		fmt.Fprintf(&tb, "%d. %s — %s（%s）\n", i+1, p.Name, priceText, mode)
+		if validHTTPURL(baseURL) {
+			fmt.Fprintf(&tb, "   选购链接：%s/p/%d\n", strings.TrimRight(baseURL, "/"), p.ID)
+		}
+	}
+	if validHTTPURL(tgChannelURL) {
+		fmt.Fprintf(&tb, "\n关注 Telegram 上新通知频道：%s\n", tgChannelURL)
+	}
+	if validHTTPURL(unsubURL) {
+		fmt.Fprintf(&tb, "\n不想再收到上新与补货邮件？一键退订：%s\n", unsubURL)
+	}
+	textBody = tb.String()
+
+	var cardsHTML strings.Builder
+	for _, p := range products {
+		priceText := fmt.Sprintf("¥%.2f", float64(p.PriceCents)/100)
+		mode := "自动发卡"
+		if p.DirectRedeem {
+			mode = "站内直充"
+		} else if p.DeliveryMode == model.DeliveryManual {
+			mode = "手工发货"
+		}
+		stockText := "现货供应"
+		if p.DeliveryMode != model.DeliveryManual {
+			if p.Stock > 0 {
+				stockText = fmt.Sprintf("现货 %d 份", p.Stock)
+			} else {
+				stockText = "补货中"
+			}
+		}
+		desc := strings.TrimSpace(strings.Split(p.Description, "\n")[0])
+		if runes := []rune(desc); len(runes) > 78 {
+			desc = string(runes[:78]) + "…"
+		}
+		descHTML := ""
+		if desc != "" {
+			descHTML = fmt.Sprintf(`<div style="margin-top:6px;font-size:13px;line-height:1.55;color:#66635c;">%s</div>`, html.EscapeString(desc))
+		}
+		buyBtn := ""
+		if validHTTPURL(baseURL) {
+			link := fmt.Sprintf("%s/p/%d", strings.TrimRight(baseURL, "/"), p.ID)
+			buyBtn = fmt.Sprintf(`<a href="%s" style="display:inline-block;background:#181715;color:#ffffff;text-decoration:none;font-size:12.5px;font-weight:600;padding:8px 16px;border-radius:999px;">立即选购 →</a>`, html.EscapeString(link))
+		}
+		fmt.Fprintf(&cardsHTML,
+			`<div style="background:#ffffff;border:1px solid #e7e3da;border-radius:18px;padding:16px 18px;margin-bottom:12px;">
+				<div style="font-size:11px;font-weight:700;color:#4338ca;margin-bottom:4px;">%s · %s</div>
+				<div style="font-size:16px;font-weight:700;color:#181715;">%s</div>
+				%s
+				<div style="margin-top:12px;padding-top:10px;border-top:1px dashed #e7e3da;display:flex;align-items:center;justify-content:space-between;">
+					<span style="font-size:19px;font-weight:700;color:#181715;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">%s</span>
+					<span style="margin-left:12px;">%s</span>
+				</div>
+			</div>`,
+			html.EscapeString(mode),
+			html.EscapeString(stockText),
+			html.EscapeString(p.Name),
+			descHTML,
+			html.EscapeString(priceText),
+			buyBtn,
+		)
+	}
+
+	summaryHTML := ""
+	if strings.TrimSpace(summary) != "" {
+		summaryHTML = fmt.Sprintf(`<p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#66635c;white-space:pre-line;">%s</p>`, html.EscapeString(strings.TrimSpace(summary)))
+	}
+
+	tgHTML := ""
+	if validHTTPURL(tgChannelURL) {
+		tgHTML = fmt.Sprintf(`<div style="margin-top:18px;padding:14px 16px;border-radius:14px;background:#f2efe9;font-size:12.5px;color:#66635c;">想更早收到上新与限量补货通知？ <a href="%s" style="color:#181715;font-weight:700;text-decoration:underline;">加入 Telegram 通知频道 ↗</a></div>`, html.EscapeString(tgChannelURL))
+	}
+
+	unsubHTML := ""
+	if validHTTPURL(unsubURL) {
+		unsubHTML = fmt.Sprintf(` · <a href="%s" style="color:#928e85;text-decoration:underline;">一键退订此类通知</a>`, html.EscapeString(unsubURL))
+	}
+
+	htmlBody = fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f8f7f3;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Microsoft YaHei',sans-serif;color:#181715;">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e7e3da;border-radius:24px;padding:28px 24px;">
+    <div style="display:inline-block;padding:4px 11px;border-radius:999px;background:#f2efe9;font-size:11.5px;font-weight:700;color:#4338ca;margin-bottom:12px;">✨ %s · 上新速报</div>
+    <h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;color:#181715;">%s</h1>
+    %s
+    %s
+    %s
+    <div style="margin-top:22px;padding-top:14px;border-top:1px solid #f0ede6;font-size:11.5px;color:#928e85;">
+      您收到此邮件是因为您在 %s 订阅了上新/补货通知或曾在此下单%s
+    </div>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(shopName),
+		html.EscapeString(cleanTitle),
+		summaryHTML,
+		cardsHTML.String(),
+		tgHTML,
+		html.EscapeString(shopName),
+		unsubHTML,
+	)
+	return subject, textBody, htmlBody
+}

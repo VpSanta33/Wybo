@@ -24,6 +24,9 @@ export interface Product {
   redeem_guide?: string;
   direct_redeem?: boolean;
   redeem_product_hint?: string;
+  is_new?: boolean;
+  featured?: boolean;
+  created_at?: string;
   kind: ProductKind;
   art: ProductArt;
   subtitle: string;

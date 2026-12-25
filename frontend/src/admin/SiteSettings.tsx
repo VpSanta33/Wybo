@@ -66,6 +66,11 @@ const tabs = [
       "order_bark_server",
       "order_bark_key",
       "order_bark_group",
+      "tg_channel_enabled",
+      "tg_channel_bot_token",
+      "tg_channel_chat_id",
+      "tg_channel_url",
+      "tg_auto_broadcast_new",
     ],
   },
   {
@@ -88,6 +93,12 @@ const tabs = [
   },
 ];
 const barkKeys = ["order_bark_server", "order_bark_key", "order_bark_group"];
+const tgKeys = [
+  "tg_channel_enabled",
+  "tg_channel_bot_token",
+  "tg_channel_chat_id",
+  "tg_channel_url",
+];
 export function Settings({ notify }: { notify: (message: string) => void }) {
   const q = useAdminQuery<Record<string, string>>("/settings");
   if (q.loading) return <Busy />;
@@ -113,9 +124,15 @@ function SettingsForm({
     message: string;
     success: boolean;
   } | null>(null);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [tgResult, setTgResult] = useState<{
+    message: string;
+    success: boolean;
+  } | null>(null);
   const { refresh } = useSite();
   const set = (key: string, value: string) => {
     if (barkKeys.includes(key)) setBarkResult(null);
+    if (tgKeys.includes(key)) setTgResult(null);
     setV((current) => ({ ...current, [key]: value }));
   };
   const dirty = (keys: string[]) =>
@@ -261,6 +278,35 @@ function SettingsForm({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function testTelegram() {
+    if (
+      tgTesting ||
+      busy ||
+      dirty(tgKeys) ||
+      saved.tg_channel_enabled !== "true" ||
+      !saved.tg_channel_bot_token ||
+      !saved.tg_channel_chat_id
+    )
+      return;
+    setTgTesting(true);
+    setTgResult(null);
+    try {
+      const res = await adminApi<{ message?: string }>("/settings/telegram/test", {
+        method: "POST",
+      });
+      setTgResult({
+        success: true,
+        message: res.message || "测试播报已发送到 Telegram 频道",
+      });
+    } catch (e) {
+      setTgResult({
+        success: false,
+        message: (e as Error).message,
+      });
+    } finally {
+      setTgTesting(false);
     }
   }
   async function testBark() {
@@ -651,6 +697,70 @@ function SettingsForm({
                     "resend_from",
                     "发件邮箱",
                     "例如：泡泡铺 <orders@example.com>",
+                  )}
+                </div>
+              </section>
+              <section className="a-panel a-settings-panel">
+                <div className="a-settings-intro">
+                  <i className="a-icon-blue">
+                    <Send size={22} />
+                  </i>
+                  <h2>Telegram 上新与补货频道</h2>
+                  <p>
+                    绑定你的官方通知频道后，上架新品可自动或一键播报给全部关注客户；填写公开频道链接后前台会自动展示关注入口。
+                  </p>
+                </div>
+                <div>
+                  {toggle(
+                    "tg_channel_enabled",
+                    "启用 Telegram 频道播报",
+                    "将 Bot 添加为频道管理员并授予发送消息权限。",
+                  )}
+                  {toggle(
+                    "tg_auto_broadcast_new",
+                    "新增上架商品时自动播报",
+                    "开启后，每次在「商品与定价」新增已定价的上架商品时自动推送一条上新通知到频道。",
+                  )}
+                  {input(
+                    "tg_channel_bot_token",
+                    "Telegram Bot Token",
+                    "通过 @BotFather 创建 Bot 后获取的 Token。保存后加密并显示为 ********；留空沿用。",
+                    "password",
+                  )}
+                  {input(
+                    "tg_channel_chat_id",
+                    "频道用户名或 ID",
+                    "公开频道填 @频道用户名（如 @popopu_news），私有频道填 -100 开头的数字 ID。",
+                    "text",
+                    128,
+                  )}
+                  {input(
+                    "tg_channel_url",
+                    "公开频道订阅链接（前台展示）",
+                    "例如 https://t.me/popopu_news；填写后将在首页、查单弹窗和新品邮件底部展示「加入 TG 通知频道」入口。",
+                    "url",
+                  )}
+                  <button
+                    type="button"
+                    className="a-button"
+                    disabled={
+                      tgTesting ||
+                      busy ||
+                      dirty(tgKeys) ||
+                      saved.tg_channel_enabled !== "true" ||
+                      !saved.tg_channel_bot_token ||
+                      !saved.tg_channel_chat_id
+                    }
+                    onClick={() => void testTelegram()}
+                  >
+                    <Send size={15} aria-hidden="true" />
+                    {tgTesting ? "正在发送频道测试…" : "发送 Telegram 频道测试消息"}
+                  </button>
+                  <p className="a-inline-note">
+                    请先保存配置后再测试；测试消息会直接发到上方频道，方便确认 Bot 权限。
+                  </p>
+                  {tgResult && (
+                    <Banner success={tgResult.success}>{tgResult.message}</Banner>
                   )}
                 </div>
               </section>

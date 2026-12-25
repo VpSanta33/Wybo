@@ -90,6 +90,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&Product{},
 		&Card{},
 		&CardRedemption{},
+		&ProductSubscriber{},
+		&MarketingBroadcast{},
 		&Order{},
 		&OrderItem{},
 		&Payment{},

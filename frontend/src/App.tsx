@@ -263,6 +263,15 @@ function App() {
           )}
         </span>
         <div>
+          {site.tg_channel_url && /^https?:\/\//i.test(site.tg_channel_url) && (
+            <a
+              href={site.tg_channel_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              TG 上新频道
+            </a>
+          )}
           {site.station_apply_enabled === "true" &&
             site.is_station !== "true" && <Link to="/apply">申请代理分站</Link>}
           <Link to="/guide">购买指南</Link>

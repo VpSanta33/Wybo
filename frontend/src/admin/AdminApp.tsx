@@ -38,6 +38,7 @@ import {
   MessagesSquare,
   Database,
   Boxes,
+  Send,
   Store,
   Waves,
 } from "lucide-react";
@@ -53,6 +54,7 @@ import { Banner, Busy } from "./ui";
 const Stations = lazy(() => import("./Stations"));
 const Dashboard = lazy(() => import("./Dashboard"));
 import Products from "./Products";
+import Broadcasts from "./Broadcasts";
 import { Orders, Inventory, Agents } from "./Commerce";
 import { Payments, Notifications, Security } from "./Settings";
 import "./admin.css";
@@ -170,6 +172,12 @@ const navigation = [
     permission: "marketing",
   },
   {
+    label: "上新与触达",
+    path: "/broadcasts",
+    icon: Send,
+    permission: "marketing",
+  },
+  {
     label: "支付渠道",
     path: "/payments",
     icon: CreditCard,
@@ -219,7 +227,7 @@ const navigationGroups = [
   { id: "analytics", label: "经营分析", icon: LayoutDashboard, paths: ["", "/conversion", "/reports"] },
   { id: "catalog", label: "商品库存", icon: Package, paths: ["/products", "/inventory", "/stock", "/procurement"] },
   { id: "orders", label: "订单售后", icon: ShoppingBag, paths: ["/orders", "/after-sales", "/tickets"] },
-  { id: "channels", label: "渠道与营销", icon: Store, paths: ["/peers", "/stations", "/agents", "/settlements", "/coupons"] },
+  { id: "channels", label: "渠道与营销", icon: Store, paths: ["/peers", "/stations", "/agents", "/settlements", "/coupons", "/broadcasts"] },
   { id: "payments", label: "支付管理", icon: CreditCard, paths: ["/payments", "/reconciliation"] },
   { id: "system", label: "系统设置", icon: ShieldCheck, paths: ["/settings", "/notifications", "/readiness", "/runtime", "/maintenance", "/team", "/security"] },
 ];
@@ -703,6 +711,10 @@ export default function AdminApp() {
                 <Route
                   path={base + "/coupons"}
                   element={<Coupons notify={setToast} />}
+                />
+                <Route
+                  path={base + "/broadcasts"}
+                  element={<Broadcasts base={base} notify={setToast} />}
                 />
                 <Route
                   path={base + "/settlements"}

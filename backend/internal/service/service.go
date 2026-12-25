@@ -19,6 +19,8 @@ type Service struct {
 	mailer        *mail.Mailer
 	turnstileHTTP *http.Client
 	cdkHTTP       *http.Client
+	tgHTTP        *http.Client
+	tgAPIBase     string
 }
 
 // New 构造业务层

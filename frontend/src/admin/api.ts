@@ -223,6 +223,8 @@ export interface AdminProduct {
   redeem_guide: string;
   direct_redeem?: boolean;
   redeem_product_hint?: string;
+  is_new?: boolean;
+  featured?: boolean;
   stock: number;
   sales: number;
   enabled: boolean;

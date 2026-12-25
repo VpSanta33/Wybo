@@ -72,7 +72,7 @@ func permissionFor(method, path string) string {
 			return "catalog.read"
 		}
 		return "catalog.write"
-	case strings.HasPrefix(p, "/coupons") || strings.HasPrefix(p, "/announcements"):
+	case strings.HasPrefix(p, "/coupons") || strings.HasPrefix(p, "/announcements") || strings.HasPrefix(p, "/broadcasts"):
 		return "marketing"
 	case strings.HasPrefix(p, "/agents"):
 		if strings.HasSuffix(p, "/settlements") {

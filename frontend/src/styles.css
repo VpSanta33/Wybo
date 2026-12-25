@@ -6716,3 +6716,443 @@ input[type="radio"] {
     font-size: 12.5px;
   }
 }
+
+/* ============ NEW-ARRIVAL CAPSULE BAR, BADGES, RESTOCK & NOTIFY STRIP ============ */
+.popo-new-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffffff 0%, #f9f6ef 62%, #eefaf4 100%);
+  border: 1px solid rgba(24, 23, 21, 0.1);
+  box-shadow: 0 8px 24px -14px rgba(24, 23, 21, 0.16);
+}
+
+.popo-new-bar-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  color: var(--b-ink);
+  transition: opacity 0.16s ease;
+}
+
+.popo-new-bar-main:hover {
+  opacity: 0.88;
+}
+
+.popo-new-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--b-primary);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.popo-new-bar-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--b-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popo-new-bar-meta {
+  font-size: 12.5px;
+  color: var(--b-ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.popo-new-bar-cta {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--b-ok);
+  white-space: nowrap;
+}
+
+.popo-new-bar-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex: none;
+  color: var(--b-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.popo-new-bar-close:hover {
+  background: rgba(24, 23, 21, 0.07);
+  color: var(--b-ink);
+}
+
+.wp-top-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wp-new-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #34d399;
+  color: #062c22;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.popo-ticket-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.popo-new-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #181715;
+  color: #f6f4ef;
+  font-family: var(--b-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+.popo-detail-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Inline Restock Subscription Box inside Sold-Out Checkout Modal & /p/:id */
+.popo-restock-box {
+  padding: 15px 16px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #fbfaf7 0%, #f1faf5 100%);
+  border: 1px solid rgba(20, 122, 85, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.popo-restock-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.popo-restock-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--b-ok);
+  border: 1px solid rgba(20, 122, 85, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.popo-restock-head strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--b-ink);
+}
+
+.popo-restock-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--b-ink-2);
+  line-height: 1.5;
+}
+
+.popo-restock-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.popo-restock-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1.5px solid var(--b-line);
+  background: #ffffff;
+  color: var(--b-ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.popo-restock-row input:focus {
+  border-color: var(--b-primary);
+}
+
+.popo-restock-btn {
+  flex: none;
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 12px;
+  background: var(--b-primary);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: transform 0.16s ease, background-color 0.16s ease;
+}
+
+.popo-restock-btn:hover:not(:disabled) {
+  background: #2c2a26;
+  transform: translateY(-1px);
+}
+
+.popo-restock-ok {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(20, 122, 85, 0.22);
+  color: var(--b-ok);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.popo-restock-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--b-danger);
+}
+
+.popo-restock-tg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b-ink-2);
+  align-self: flex-start;
+  transition: color 0.15s ease;
+}
+
+.popo-restock-tg:hover {
+  color: var(--b-ink);
+}
+
+/* Homepage Bottom New-Arrival & Restock Subscription Strip */
+.popo-notify-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 24px 32px;
+  align-items: center;
+  padding: 28px 32px;
+  border-radius: 26px;
+  background:
+    radial-gradient(
+      circle at 92% 16%,
+      rgba(20, 122, 85, 0.08),
+      transparent 52%
+    ),
+    radial-gradient(
+      circle at 8% 92%,
+      rgba(217, 119, 6, 0.07),
+      transparent 48%
+    ),
+    #ffffff;
+  border: 1px solid var(--b-line);
+  box-shadow: 0 14px 36px -24px rgba(24, 23, 21, 0.16);
+}
+
+.popo-notify-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--b-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--b-ok);
+  margin-bottom: 8px;
+}
+
+.popo-notify-copy h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--b-ink);
+  line-height: 1.28;
+}
+
+.popo-notify-copy p {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: var(--b-ink-2);
+  line-height: 1.6;
+}
+
+.popo-notify-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.popo-notify-form {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.popo-notify-input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--b-surface-soft);
+  border: 1.5px solid var(--b-line);
+  color: var(--b-muted);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.popo-notify-input-wrap:focus-within {
+  background: #ffffff;
+  border-color: var(--b-primary);
+  color: var(--b-ink);
+}
+
+.popo-notify-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--b-ink);
+  font-size: 13.5px;
+  outline: none;
+}
+
+.popo-notify-submit {
+  height: 46px;
+  padding: 0 20px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.popo-notify-done {
+  padding: 13px 16px;
+  border-radius: 16px;
+  background: #eefaf4;
+  border: 1px solid rgba(20, 122, 85, 0.24);
+  color: var(--b-ok);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.popo-notify-err {
+  margin: -4px 0 0 12px;
+  font-size: 12px;
+  color: var(--b-danger);
+}
+
+.popo-notify-tg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--b-muted);
+  padding-left: 6px;
+}
+
+.popo-tg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--b-surface-soft);
+  border: 1px solid var(--b-line);
+  color: var(--b-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: all 0.16s ease;
+}
+
+.popo-tg-pill:hover {
+  background: var(--b-primary);
+  border-color: var(--b-primary);
+  color: #ffffff;
+}
+
+@media (max-width: 860px) {
+  .popo-notify-strip {
+    grid-template-columns: 1fr;
+    padding: 22px 20px;
+    gap: 18px;
+  }
+}
+
+@media (max-width: 640px) {
+  .popo-new-bar {
+    border-radius: 18px;
+    padding: 8px 8px 8px 10px;
+  }
+  .popo-new-bar-main {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .popo-new-bar-meta {
+    display: none;
+  }
+  .popo-notify-form,
+  .popo-restock-row {
+    flex-direction: column;
+  }
+  .popo-notify-submit,
+  .popo-restock-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

@@ -23,6 +23,7 @@ var allowedSettings = map[string]bool{
 	"resend_enabled": true, "resend_api_key": true, "resend_from": true,
 	"order_push_enabled": true, "order_notify_email": true, "order_webhook_url": true, "order_webhook_secret": true,
 	"order_bark_enabled": true, "order_bark_server": true, "order_bark_key": true, "order_bark_group": true,
+	"tg_channel_enabled": true, "tg_channel_bot_token": true, "tg_channel_chat_id": true, "tg_channel_url": true, "tg_auto_broadcast_new": true,
 	"pay_notify_base": true, "pay_return_url": true,
 }
 
@@ -93,6 +94,10 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["cdk_reminder_delay_minutes"] = s.setting("cdk_reminder_delay_minutes", "15")
 	m["bigejia_enabled"] = s.setting("bigejia_enabled", "true")
 	m["bigejia_verify"] = s.setting("bigejia_verify", defaultBigejiaVerify)
+	m["tg_channel_enabled"] = s.setting("tg_channel_enabled", "false")
+	m["tg_channel_chat_id"] = s.setting("tg_channel_chat_id", "")
+	m["tg_channel_url"] = s.setting("tg_channel_url", "")
+	m["tg_auto_broadcast_new"] = s.setting("tg_auto_broadcast_new", "false")
 	return m, nil
 }
 
@@ -166,8 +171,21 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		if k == "bigejia_verify" && (utf8.RuneCountInString(v) > 120 || strings.ContainsFunc(v, unicode.IsControl)) {
 			return errors.New("比个价验证码最多 120 个字符，不能包含换行或控制字符")
 		}
-		if (k == "turnstile_enabled" || k == "station_apply_enabled" || k == "bigejia_enabled") && v != "true" && v != "false" {
+		if (k == "turnstile_enabled" || k == "station_apply_enabled" || k == "bigejia_enabled" || k == "tg_channel_enabled" || k == "tg_auto_broadcast_new") && v != "true" && v != "false" {
 			return errors.New("开关配置无效")
+		}
+		if k == "tg_channel_bot_token" && v != "" && v != maskedSecret {
+			if len(v) > 256 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("Telegram Bot Token 格式无效")
+			}
+		}
+		if k == "tg_channel_chat_id" && v != "" {
+			if len(v) > 128 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("Telegram 频道 ID 格式无效（填写 @频道名 或 -100 开头的数字 ID）")
+			}
+		}
+		if k == "tg_channel_url" && v != "" && !validHTTPURL(v) {
+			return errors.New("Telegram 公开频道链接需填写有效的 https:// 链接")
 		}
 		if k == "cdk_redeem_mode" && v != "" && v != "self_hosted" && v != "zovocard" {
 			return errors.New("站内代充模式仅支持自托管站 (self_hosted) 或 ZovoCard 直连 (zovocard)")

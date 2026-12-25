@@ -62,6 +62,8 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		RedeemGuide        string `json:"redeem_guide"`
 		DirectRedeem       bool   `json:"direct_redeem"`
 		RedeemProductHint  string `json:"redeem_product_hint"`
+		IsNew              bool   `json:"is_new"`
+		Featured           bool   `json:"featured"`
 		Sort               int    `json:"sort"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -78,6 +80,7 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		CostCents: req.CostCents,
 		RedeemURL: req.RedeemURL, RedeemGuide: req.RedeemGuide,
 		DirectRedeem: req.DirectRedeem, RedeemProductHint: req.RedeemProductHint,
+		IsNew: req.IsNew, Featured: req.Featured,
 		Sort: req.Sort, Enabled: true,
 	}
 	if req.Enabled != nil {
@@ -86,6 +89,10 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 	if err := h.svc.CreateProduct(p); err != nil {
 		response.Error(c, 400, err.Error())
 		return
+	}
+	if p.Enabled && p.PriceCents > 0 {
+		copied := *p
+		go h.svc.AutoBroadcastNewProduct(&copied)
 	}
 	response.OK(c, p)
 }

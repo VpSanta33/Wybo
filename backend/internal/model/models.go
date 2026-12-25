@@ -74,6 +74,8 @@ type Product struct {
 	RedeemGuide        string     `gorm:"type:text" json:"redeem_guide"`
 	DirectRedeem       bool       `gorm:"not null;default:false" json:"direct_redeem"`
 	RedeemProductHint  string     `gorm:"size:32" json:"redeem_product_hint"`
+	IsNew              bool       `gorm:"not null;default:false" json:"is_new"`
+	Featured           bool       `gorm:"not null;default:false" json:"featured"`
 	Stock              int        `gorm:"default:0" json:"stock"` // 冗余：= available 卡密数
 	StockoutBarkQueued bool       `gorm:"not null;default:false" json:"-"`
 	Sales              int        `gorm:"default:0" json:"sales"`
@@ -458,4 +460,35 @@ type CardRedemption struct {
 	LastSyncedAt       *time.Time `json:"last_synced_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+// ProductSubscriber stores customer opt-in email subscriptions for new arrivals or product restock alerts.
+type ProductSubscriber struct {
+	ID         uint       `gorm:"primaryKey" json:"id"`
+	Email      string     `gorm:"size:128;not null;uniqueIndex:idx_sub_email_kind_prod,priority:1;index" json:"email"`
+	Kind       string     `gorm:"size:16;not null;default:all;uniqueIndex:idx_sub_email_kind_prod,priority:2" json:"kind"` // all | restock
+	ProductID  uint       `gorm:"not null;default:0;uniqueIndex:idx_sub_email_kind_prod,priority:3;index" json:"product_id"`
+	UnsubToken string     `gorm:"size:64;uniqueIndex;not null" json:"-"`
+	Active     bool       `gorm:"not null;default:true;index" json:"active"`
+	NotifiedAt *time.Time `json:"notified_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// MarketingBroadcast records each new-arrival / restock announcement sent via Telegram channel or email.
+type MarketingBroadcast struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Channel     string    `gorm:"size:16;not null;index" json:"channel"` // telegram | email
+	Kind        string    `gorm:"size:16;not null;default:new_arrival" json:"kind"`
+	Title       string    `gorm:"size:200;not null" json:"title"`
+	Summary     string    `gorm:"type:text" json:"summary"`
+	ProductIDs  string    `gorm:"size:500" json:"product_ids"`
+	TargetScope string    `gorm:"size:32" json:"target_scope"`
+	TotalCount  int       `json:"total_count"`
+	SentCount   int       `json:"sent_count"`
+	FailedCount int       `json:"failed_count"`
+	Status      string    `gorm:"size:24;not null;default:completed" json:"status"`
+	LastError   string    `gorm:"size:500" json:"last_error"`
+	CreatedBy   uint      `json:"created_by"`
+	CreatedAt   time.Time `gorm:"index" json:"created_at"`
 }
