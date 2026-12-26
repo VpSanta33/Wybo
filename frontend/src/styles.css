@@ -1415,9 +1415,12 @@ input[type="radio"] {
 
 .b-tier-opt input {
   position: absolute;
+  inset: 0;
+  margin: 0;
   width: 1px;
   height: 1px;
   opacity: 0;
+  pointer-events: none;
 }
 
 .b-tier-opt:hover {
@@ -1636,6 +1639,7 @@ input[type="radio"] {
 }
 
 .payment-choice {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1666,9 +1670,12 @@ input[type="radio"] {
 
 .payment-choice input {
   position: absolute;
+  inset: 0;
+  margin: 0;
   width: 1px;
   height: 1px;
   opacity: 0;
+  pointer-events: none;
 }
 
 .payment-choice img {
@@ -4378,6 +4385,7 @@ input[type="radio"] {
     0 28px 70px -18px rgba(15, 23, 42, 0.28),
     0 8px 24px -8px rgba(15, 23, 42, 0.1);
   overflow: hidden;
+  overflow: clip;
   animation: insite-pop-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 @keyframes insite-pop-in {
@@ -5898,6 +5906,7 @@ input[type="radio"] {
 }
 
 .popo-stock-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5911,6 +5920,8 @@ input[type="radio"] {
 
 .popo-stock-switch input {
   position: absolute;
+  inset: 0;
+  margin: 0;
   width: 1px;
   height: 1px;
   opacity: 0;
@@ -6249,6 +6260,7 @@ input[type="radio"] {
   grid-template-columns: 256px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
+  overflow: clip;
   animation: popo-pop 0.22s var(--b-ease);
 }
 
@@ -6265,6 +6277,7 @@ input[type="radio"] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow: clip;
   animation: popo-pop 0.22s var(--b-ease);
 }
 
@@ -6456,6 +6469,7 @@ input[type="radio"] {
   min-height: 0;
   height: 100%;
   overflow: hidden;
+  overflow: clip;
   background-color: #ffffff;
 }
 
@@ -6539,6 +6553,7 @@ input[type="radio"] {
 }
 
 .popo-m-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

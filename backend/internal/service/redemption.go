@@ -391,25 +391,29 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 		return nil, err
 	}
 
+	if prev.RedemptionToken == "" && prev.OrderID == 0 && !isRedemptionInProgress(string(prev.Status), "") && !isRedemptionSucceeded(string(prev.Status)) {
+		return nil, errors.New("代充服务未返回有效兑换令牌，请稍后重试或联系店主核对代充配置")
+	}
+
 	now := time.Now()
 	expiresAt := parseFlexibleTime(prev.ExpiresAtRaw)
 	if expiresAt == nil {
-		ttl := time.Duration(prev.ExpiresIn) * time.Second
+		ttl := time.Duration(int64(prev.ExpiresIn)) * time.Second
 		if ttl <= 0 {
 			ttl = 15 * time.Minute
 		}
 		t := now.Add(ttl)
 		expiresAt = &t
 	}
-	planKey := firstNonEmpty(prev.PlanKey, prev.Plan)
-	productType := inferProductType(product.RedeemProductHint, firstNonEmpty(prev.ProductType, prev.Product), planKey, firstNonEmpty(prev.PlanFlow, product.Name))
+	planKey := firstNonEmpty(string(prev.PlanKey), string(prev.Plan))
+	productType := inferProductType(product.RedeemProductHint, firstNonEmpty(string(prev.ProductType), string(prev.Product)), planKey, firstNonEmpty(string(prev.PlanFlow), product.Name))
 
 	updates := map[string]interface{}{
-		"redemption_token": prev.RedemptionToken,
+		"redemption_token": string(prev.RedemptionToken),
 		"token_expires_at": expiresAt,
 		"product_type":     productType,
 		"plan_key":         planKey,
-		"plan_flow":        prev.PlanFlow,
+		"plan_flow":        string(prev.PlanFlow),
 		"last_error_code":  "",
 		"last_message":     "卡密验证通过，请填写目标账号凭据",
 		"last_synced_at":   now,
@@ -418,13 +422,13 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 		updates["upstream_cookie"] = sealed
 	}
 	if prev.CDKStatus != "" {
-		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(prev.CDKStatus))
+		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(prev.CDKStatus)))
 	}
 	if prev.OrderID > 0 {
-		updates["remote_order_id"] = prev.OrderID
+		updates["remote_order_id"] = int64(prev.OrderID)
 	}
-	if prev.Status != "" && (isRedemptionInProgress(prev.Status, "") || isRedemptionSucceeded(prev.Status)) {
-		updates["status"] = strings.ToLower(strings.TrimSpace(prev.Status))
+	if prev.Status != "" && (isRedemptionInProgress(string(prev.Status), "") || isRedemptionSucceeded(string(prev.Status))) {
+		updates["status"] = strings.ToLower(strings.TrimSpace(string(prev.Status)))
 	}
 	if err := s.db.Model(rec).Updates(updates).Error; err != nil {
 		return nil, err
@@ -433,7 +437,7 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 
 	return &RedeemPreviewResult{
 		Redemption:      buildCardRedemptionView(*card, product, rec, false),
-		FundingCapMinor: prev.FundingCapMinor,
+		FundingCapMinor: int64(prev.FundingCapMinor),
 		AlreadyActive:   isRedemptionInProgress(rec.Status, rec.Stage) || isRedemptionSucceeded(rec.Status),
 	}, nil
 }
@@ -465,11 +469,11 @@ func formatCurrencyAmount(minor int64, currency string, exponent int) string {
 
 func formatPaymentMethod(pm *cdkPaymentMethodInfo, fallbackLabel string) string {
 	if pm != nil {
-		if label := strings.TrimSpace(pm.Label); label != "" {
+		if label := strings.TrimSpace(string(pm.Label)); label != "" {
 			return label
 		}
-		brand := strings.ToUpper(strings.TrimSpace(firstNonEmpty(pm.Brand, pm.CardType)))
-		last4 := strings.TrimSpace(firstNonEmpty(pm.Last4, pm.LastFour))
+		brand := strings.ToUpper(strings.TrimSpace(firstNonEmpty(string(pm.Brand), string(pm.CardType))))
+		last4 := strings.TrimSpace(firstNonEmpty(string(pm.Last4), string(pm.LastFour)))
 		var parts []string
 		if brand != "" && last4 != "" {
 			parts = append(parts, fmt.Sprintf("%s **** %s", brand, last4))
@@ -479,7 +483,7 @@ func formatPaymentMethod(pm *cdkPaymentMethodInfo, fallbackLabel string) string 
 			parts = append(parts, brand)
 		}
 		if pm.ExpMonth > 0 && pm.ExpYear > 0 {
-			parts = append(parts, fmt.Sprintf("卡片到期 %02d/%d", pm.ExpMonth, pm.ExpYear))
+			parts = append(parts, fmt.Sprintf("卡片到期 %02d/%d", int(pm.ExpMonth), int(pm.ExpYear)))
 		}
 		if len(parts) > 0 {
 			return strings.Join(parts, " · ")
@@ -522,23 +526,22 @@ func mergeSubscriptionSummary(out *RedeemPreflightResult, sub *cdkSubscriptionSu
 		return
 	}
 	if out.AccountEmailMasked == "" && sub.MaskedAccount != "" {
-		out.AccountEmailMasked = strings.TrimSpace(sub.MaskedAccount)
+		out.AccountEmailMasked = strings.TrimSpace(string(sub.MaskedAccount))
 	}
 	if out.CurrentPlan == "" {
-		out.CurrentPlan = firstNonEmpty(sub.PlanType, sub.Plan, sub.SubscriptionPlan)
+		out.CurrentPlan = firstNonEmpty(string(sub.PlanType), string(sub.Plan), string(sub.SubscriptionPlan))
 	}
 	if out.HasActiveSubscription == nil && sub.HasActiveSubscription != nil {
-		v := *sub.HasActiveSubscription
-		out.HasActiveSubscription = &v
+		out.HasActiveSubscription = flexBoolPtr(sub.HasActiveSubscription)
 	}
-	if sub.IsDelinquent != nil && *sub.IsDelinquent {
+	if sub.IsDelinquent != nil && bool(*sub.IsDelinquent) {
 		out.IsDelinquent = true
 	}
 	if out.SubscriptionStatus == "" {
 		if sub.Status != "" {
-			out.SubscriptionStatus = sub.Status
+			out.SubscriptionStatus = string(sub.Status)
 		} else if sub.HasActiveSubscription != nil {
-			if *sub.HasActiveSubscription {
+			if bool(*sub.HasActiveSubscription) {
 				if out.IsDelinquent {
 					out.SubscriptionStatus = "past_due"
 				} else {
@@ -561,35 +564,33 @@ func mergeSubscriptionSummary(out *RedeemPreflightResult, sub *cdkSubscriptionSu
 	}
 	if out.WillRenew == nil {
 		if sub.WillRenew != nil {
-			v := *sub.WillRenew
-			out.WillRenew = &v
+			out.WillRenew = flexBoolPtr(sub.WillRenew)
 		} else if sub.AutoRenew != nil {
-			v := *sub.AutoRenew
-			out.WillRenew = &v
+			out.WillRenew = flexBoolPtr(sub.AutoRenew)
 		} else if sub.CancelAtPeriodEnd != nil {
-			v := !*sub.CancelAtPeriodEnd
+			v := !bool(*sub.CancelAtPeriodEnd)
 			out.WillRenew = &v
 		}
 	}
 	if out.SubscriptionSource == "" {
 		out.SubscriptionSource = firstNonEmpty(
-			sub.PurchaseOriginPlatform,
-			sub.OriginPlatform,
-			sub.SubscriptionSource,
-			sub.Source,
+			string(sub.PurchaseOriginPlatform),
+			string(sub.OriginPlatform),
+			string(sub.SubscriptionSource),
+			string(sub.Source),
 		)
 	}
 	if out.BillingPeriod == "" {
-		out.BillingPeriod = strings.TrimSpace(sub.BillingPeriod)
+		out.BillingPeriod = strings.TrimSpace(string(sub.BillingPeriod))
 	}
 	if out.BillingCurrency == "" {
-		out.BillingCurrency = strings.ToUpper(strings.TrimSpace(sub.BillingCurrency))
+		out.BillingCurrency = strings.ToUpper(strings.TrimSpace(string(sub.BillingCurrency)))
 	}
 	if out.LastPaymentAt == nil {
 		out.LastPaymentAt = parseFlexibleTime(sub.LastPaymentAtRaw)
 	}
 	if out.LastPaymentAmount == "" && sub.LastPaymentAmountMinor > 0 {
-		out.LastPaymentAmount = formatCurrencyAmount(sub.LastPaymentAmountMinor, firstNonEmpty(sub.LastPaymentCurrency, sub.BillingCurrency), -1)
+		out.LastPaymentAmount = formatCurrencyAmount(int64(sub.LastPaymentAmountMinor), firstNonEmpty(string(sub.LastPaymentCurrency), string(sub.BillingCurrency)), -1)
 	}
 }
 
@@ -598,14 +599,14 @@ func mergeBillingCheck(out *RedeemPreflightResult, bc *cdkBillingCheckResp) {
 		return
 	}
 	mergeSubscriptionSummary(out, bc.Summary)
-	if out.InvoiceURL == "" && isTrustedInvoiceURL(bc.InvoiceURL) {
-		out.InvoiceURL = strings.TrimSpace(bc.InvoiceURL)
+	if out.InvoiceURL == "" && isTrustedInvoiceURL(string(bc.InvoiceURL)) {
+		out.InvoiceURL = strings.TrimSpace(string(bc.InvoiceURL))
 	}
 	if len(bc.Invoices) > 0 {
 		var latest *cdkBillingInvoice
 		for i := range bc.Invoices {
 			inv := &bc.Invoices[i]
-			if inv.Paid || strings.EqualFold(inv.Status, "paid") {
+			if bool(inv.Paid) || strings.EqualFold(string(inv.Status), "paid") {
 				latest = inv
 				break
 			}
@@ -629,14 +630,14 @@ func mergeBillingCheck(out *RedeemPreflightResult, bc *cdkBillingCheckResp) {
 				exp = int(parseFlexibleInt64(latest.MinorUnitExpRaw))
 			}
 			if amt > 0 {
-				out.LastPaymentAmount = formatCurrencyAmount(amt, latest.Currency, exp)
+				out.LastPaymentAmount = formatCurrencyAmount(amt, string(latest.Currency), exp)
 			}
 		}
 		if out.InvoiceURL == "" {
-			if isTrustedInvoiceURL(latest.HostedInvoiceURL) {
-				out.InvoiceURL = strings.TrimSpace(latest.HostedInvoiceURL)
-			} else if isTrustedInvoiceURL(latest.InvoicePDF) {
-				out.InvoiceURL = strings.TrimSpace(latest.InvoicePDF)
+			if isTrustedInvoiceURL(string(latest.HostedInvoiceURL)) {
+				out.InvoiceURL = strings.TrimSpace(string(latest.HostedInvoiceURL))
+			} else if isTrustedInvoiceURL(string(latest.InvoicePDF)) {
+				out.InvoiceURL = strings.TrimSpace(string(latest.InvoicePDF))
 			}
 		}
 	}
@@ -651,52 +652,52 @@ func sanitizeOptionalText(raw string) string {
 
 func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPreflightResult {
 	supports, reqToken := productPreflightMode(productType)
-	token := firstNonEmpty(pf.PreflightToken, pf.PreflightTokenCamel)
-	rawEmail := firstNonEmpty(pf.AccountEmail, pf.AccountEmailCamel, pf.Email, pf.Account)
-	maskedEmail := firstNonEmpty(maskEmail(rawEmail), strings.TrimSpace(pf.MaskedAccount))
-	currentPlan := firstNonEmpty(pf.CurrentPlan, pf.CurrentPlanCamel, pf.PlanType, pf.PlanTypeCamel)
-	subStatus := firstNonEmpty(pf.SubscriptionStatus, pf.SubscriptionStatusCamel)
-	blockingReason := sanitizeOptionalText(firstNonEmpty(pf.BlockingReason, pf.BlockingReasonCamel))
-	quoteError := sanitizeOptionalText(firstNonEmpty(pf.QuoteError, pf.QuoteErrorCamel))
+	token := firstNonEmpty(string(pf.PreflightToken), string(pf.PreflightTokenCamel))
+	rawEmail := firstNonEmpty(string(pf.AccountEmail), string(pf.AccountEmailCamel), string(pf.Email), string(pf.Account))
+	maskedEmail := firstNonEmpty(maskEmail(rawEmail), strings.TrimSpace(string(pf.MaskedAccount)))
+	currentPlan := firstNonEmpty(string(pf.CurrentPlan), string(pf.CurrentPlanCamel), string(pf.PlanType), string(pf.PlanTypeCamel))
+	subStatus := firstNonEmpty(string(pf.SubscriptionStatus), string(pf.SubscriptionStatusCamel))
+	blockingReason := sanitizeOptionalText(firstNonEmpty(string(pf.BlockingReason), string(pf.BlockingReasonCamel)))
+	quoteError := sanitizeOptionalText(firstNonEmpty(string(pf.QuoteError), string(pf.QuoteErrorCamel)))
 
 	if pf.Eligibility != nil {
 		if currentPlan == "" && pf.Eligibility.CurrentPlan != "" {
-			currentPlan = pf.Eligibility.CurrentPlan
+			currentPlan = string(pf.Eligibility.CurrentPlan)
 		}
 		if subStatus == "" && pf.Eligibility.CurrentState != "" {
-			subStatus = pf.Eligibility.CurrentState
+			subStatus = string(pf.Eligibility.CurrentState)
 		}
-		if pf.Eligibility.Allowed != nil && !*pf.Eligibility.Allowed && blockingReason == "" && pf.Eligibility.BlockingCode != "" {
-			blockingReason = sanitizeUpstreamMessage(pf.Eligibility.BlockingCode, "", 400)
+		if pf.Eligibility.Allowed != nil && !bool(*pf.Eligibility.Allowed) && blockingReason == "" && pf.Eligibility.BlockingCode != "" {
+			blockingReason = sanitizeUpstreamMessage(string(pf.Eligibility.BlockingCode), "", 400)
 		}
 	}
 
 	eligible := true
 	if pf.Eligible != nil {
-		eligible = *pf.Eligible
+		eligible = bool(*pf.Eligible)
 	} else if pf.Available != nil {
-		eligible = *pf.Available
+		eligible = bool(*pf.Available)
 	} else if pf.CanRedeem != nil {
-		eligible = *pf.CanRedeem
+		eligible = bool(*pf.CanRedeem)
 	} else if pf.CanRedeemCamel != nil {
-		eligible = *pf.CanRedeemCamel
+		eligible = bool(*pf.CanRedeemCamel)
 	}
-	if pf.Eligibility != nil && pf.Eligibility.Allowed != nil && !*pf.Eligibility.Allowed {
+	if pf.Eligibility != nil && pf.Eligibility.Allowed != nil && !bool(*pf.Eligibility.Allowed) {
 		eligible = false
 	}
-	if pf.SubscriptionRecoveryRequired || blockingReason != "" || quoteError != "" {
+	if bool(pf.SubscriptionRecoveryRequired) || blockingReason != "" || quoteError != "" {
 		eligible = false
 	}
 
 	exp := firstParsedTime(pf.PreflightExpiresAtRaw, pf.PreflightExpiresCamel, pf.ExpiresAtRaw)
 	warnings := parseCDKWarnings(pf.TopWarningsRaw, pf.WarningsRaw)
 	msg := ""
-	if rawMsg := firstNonEmpty(pf.Message, pf.Summary); rawMsg != "" {
+	if rawMsg := firstNonEmpty(string(pf.Message), string(pf.Summary)); rawMsg != "" {
 		msg = sanitizeUpstreamMessage("", rawMsg, 200)
 	}
 	recoveryMsg := ""
 	if pf.RecoveryMessage != "" {
-		recoveryMsg = sanitizeUpstreamMessage("", pf.RecoveryMessage, 200)
+		recoveryMsg = sanitizeUpstreamMessage("", string(pf.RecoveryMessage), 200)
 	}
 
 	out := &RedeemPreflightResult{
@@ -709,11 +710,11 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 		AccountEmailMasked:           maskedEmail,
 		CurrentPlan:                  currentPlan,
 		SubscriptionStatus:           subStatus,
-		PaymentCountry:               strings.ToUpper(strings.TrimSpace(pf.PaymentCountry)),
-		PaymentCurrency:              strings.ToUpper(strings.TrimSpace(pf.PaymentCurrency)),
+		PaymentCountry:               strings.ToUpper(strings.TrimSpace(string(pf.PaymentCountry))),
+		PaymentCurrency:              strings.ToUpper(strings.TrimSpace(string(pf.PaymentCurrency))),
 		BlockingReason:               blockingReason,
 		QuoteError:                   quoteError,
-		SubscriptionRecoveryRequired: pf.SubscriptionRecoveryRequired,
+		SubscriptionRecoveryRequired: bool(pf.SubscriptionRecoveryRequired),
 		RecoveryMessage:              recoveryMsg,
 		Warnings:                     warnings,
 		Message:                      msg,
@@ -721,20 +722,17 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 
 	// Merge flat subscription fields on preflight response first.
 	if pf.HasActiveSubscription != nil {
-		v := *pf.HasActiveSubscription
-		out.HasActiveSubscription = &v
+		out.HasActiveSubscription = flexBoolPtr(pf.HasActiveSubscription)
 	}
-	if pf.IsDelinquent != nil && *pf.IsDelinquent {
+	if pf.IsDelinquent != nil && bool(*pf.IsDelinquent) {
 		out.IsDelinquent = true
 	}
 	if pf.WillRenew != nil {
-		v := *pf.WillRenew
-		out.WillRenew = &v
+		out.WillRenew = flexBoolPtr(pf.WillRenew)
 	} else if pf.AutoRenew != nil {
-		v := *pf.AutoRenew
-		out.WillRenew = &v
+		out.WillRenew = flexBoolPtr(pf.AutoRenew)
 	} else if pf.CancelAtPeriodEnd != nil {
-		v := !*pf.CancelAtPeriodEnd
+		v := !bool(*pf.CancelAtPeriodEnd)
 		out.WillRenew = &v
 	}
 	out.PlanExpiresAt = firstParsedTime(
@@ -745,10 +743,10 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 		pf.RenewsAtRaw,
 		pf.CancelsAtRaw,
 	)
-	out.SubscriptionSource = firstNonEmpty(pf.PurchaseOriginPlatform, pf.SubscriptionSource)
+	out.SubscriptionSource = firstNonEmpty(string(pf.PurchaseOriginPlatform), string(pf.SubscriptionSource))
 	out.LastPaymentAt = parseFlexibleTime(pf.LastPaymentAtRaw)
 	if pf.LastPaymentAmountMinor > 0 {
-		out.LastPaymentAmount = formatCurrencyAmount(pf.LastPaymentAmountMinor, firstNonEmpty(pf.LastPaymentCurrency, pf.PaymentCurrency), -1)
+		out.LastPaymentAmount = formatCurrencyAmount(int64(pf.LastPaymentAmountMinor), firstNonEmpty(string(pf.LastPaymentCurrency), string(pf.PaymentCurrency)), -1)
 	}
 
 	// Merge nested subscription / subscription_info objects if provided by upstream.
@@ -756,52 +754,42 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 	mergeSubscriptionSummary(out, pf.SubscriptionInfo)
 
 	// Payment method formatting (VISA **** 6183 · 卡片到期 11/2031).
-	pm := pf.PaymentMethod
-	if pm == nil {
-		pm = pf.PaymentMethodCamel
-	}
-	if pm == nil {
-		pm = pf.DefaultPaymentMethod
-	}
-	if pm == nil {
-		pm = pf.DefaultCard
-	}
-	out.PaymentMethod = formatPaymentMethod(pm, pf.PaymentMethodText)
+	out.PaymentMethod = formatPaymentMethod(pf.PaymentMethod, string(pf.PaymentMethodText))
 
 	// Promotions (GPT Plus half-price / Grok first-month discount).
 	if len(pf.Promotions) > 0 {
 		out.Promotions = make(map[string]RedeemPromotionView, len(pf.Promotions))
 		for k, p := range pf.Promotions {
-			note := sanitizeOptionalText(firstNonEmpty(p.Message, p.Reason))
+			note := sanitizeOptionalText(firstNonEmpty(string(p.Message), string(p.Reason)))
 			out.Promotions[k] = RedeemPromotionView{
-				Kind:            p.Kind,
-				Eligible:        p.Eligible,
-				DiscountPercent: p.DiscountPercent,
-				AmountMinor:     p.AmountMinor,
-				ListAmountMinor: p.ListAmountMinor,
-				Currency:        strings.ToUpper(strings.TrimSpace(p.Currency)),
-				AmountEstimated: p.AmountEstimated,
+				Kind:            string(p.Kind),
+				Eligible:        flexBoolPtr(p.Eligible),
+				DiscountPercent: int(p.DiscountPercent),
+				AmountMinor:     int64(p.AmountMinor),
+				ListAmountMinor: int64(p.ListAmountMinor),
+				Currency:        strings.ToUpper(strings.TrimSpace(string(p.Currency))),
+				AmountEstimated: bool(p.AmountEstimated),
 				Note:            note,
 			}
 		}
 		if ph, ok := pf.Promotions["plus_half"]; ok {
-			out.PlusHalfEligible = ph.Eligible
+			out.PlusHalfEligible = flexBoolPtr(ph.Eligible)
 			if ph.Eligible != nil {
-				if *ph.Eligible {
+				if bool(*ph.Eligible) {
 					if ph.DiscountPercent > 0 {
-						out.PlusHalfNote = fmt.Sprintf("具备半价资格（立享 %d%% 折扣）", ph.DiscountPercent)
+						out.PlusHalfNote = fmt.Sprintf("具备半价资格（立享 %d%% 折扣）", int(ph.DiscountPercent))
 					} else {
 						out.PlusHalfNote = "具备 Plus 半价资格"
 					}
 				} else {
-					out.PlusHalfNote = firstNonEmpty(sanitizeOptionalText(firstNonEmpty(ph.Message, ph.Reason)), "该账号无半价资格")
+					out.PlusHalfNote = firstNonEmpty(sanitizeOptionalText(firstNonEmpty(string(ph.Message), string(ph.Reason))), "该账号无半价资格")
 				}
 			} else {
 				out.PlusHalfNote = "上游未给出半价结论"
 			}
 		} else if pa, ok := pf.Promotions["plus_auto"]; ok {
-			out.PlusHalfEligible = pa.Eligible
-			if pa.Eligible != nil && *pa.Eligible {
+			out.PlusHalfEligible = flexBoolPtr(pa.Eligible)
+			if pa.Eligible != nil && bool(*pa.Eligible) {
 				out.PlusHalfNote = "可享 Plus 半价促销"
 			} else if pa.Eligible != nil {
 				out.PlusHalfNote = "无半价资格（将按标准 Plus 开通）"
@@ -813,32 +801,32 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 	if len(pf.Quotes) > 0 {
 		out.Quotes = make(map[string]RedeemQuoteView, len(pf.Quotes))
 		for k, q := range pf.Quotes {
-			amtMinor := q.AmountMinor
+			amtMinor := int64(q.AmountMinor)
 			if amtMinor == 0 {
-				amtMinor = q.AmountMinorSnake
+				amtMinor = int64(q.AmountMinorSnake)
 			}
-			amtMajor := q.AmountMajor
+			amtMajor := float64(q.AmountMajor)
 			if amtMajor == 0 {
-				amtMajor = q.AmountMajorSnake
+				amtMajor = float64(q.AmountMajorSnake)
 			}
-			listMinor := q.ListAmountMinor
+			listMinor := int64(q.ListAmountMinor)
 			if listMinor == 0 {
-				listMinor = q.ListAmountMinorSnake
+				listMinor = int64(q.ListAmountMinorSnake)
 			}
 			expUnit := 2
 			if q.MinorUnitExponent != nil {
-				expUnit = *q.MinorUnitExponent
+				expUnit = int(*q.MinorUnitExponent)
 			} else if q.MinorUnitExpSnake != nil {
-				expUnit = *q.MinorUnitExpSnake
+				expUnit = int(*q.MinorUnitExpSnake)
 			}
 			out.Quotes[k] = RedeemQuoteView{
-				Plan:              firstNonEmpty(q.Plan, k),
-				Country:           strings.ToUpper(strings.TrimSpace(q.Country)),
-				Currency:          strings.ToUpper(strings.TrimSpace(q.Currency)),
+				Plan:              firstNonEmpty(string(q.Plan), k),
+				Country:           strings.ToUpper(strings.TrimSpace(string(q.Country))),
+				Currency:          strings.ToUpper(strings.TrimSpace(string(q.Currency))),
 				AmountMinor:       amtMinor,
 				AmountMajor:       amtMajor,
 				ListAmountMinor:   listMinor,
-				Discounted:        q.Discounted || (listMinor > 0 && amtMinor > 0 && listMinor > amtMinor),
+				Discounted:        bool(q.Discounted) || (listMinor > 0 && amtMinor > 0 && listMinor > amtMinor),
 				MinorUnitExponent: expUnit,
 			}
 		}
@@ -984,8 +972,8 @@ func (s *Service) RedeemRecoverSubscription(ctx context.Context, orderNo, contac
 		_ = s.db.Model(rec).Update("upstream_cookie", sealed).Error
 	}
 	out := &RedeemRecoverResult{
-		Status:  resp.Status,
-		Message: sanitizeUpstreamMessage("", resp.Message, 200),
+		Status:  string(resp.Status),
+		Message: sanitizeUpstreamMessage("", string(resp.Message), 200),
 	}
 	if resp.Preflight != nil {
 		out.Preflight = formatPreflightResult(rec.ProductType, resp.Preflight)
@@ -1137,29 +1125,29 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 	}
 
 	now := time.Now()
-	status := strings.ToLower(strings.TrimSpace(resp.Status))
+	status := strings.ToLower(strings.TrimSpace(string(resp.Status)))
 	if status == "" {
 		status = "awaiting_card"
 	}
-	stage := strings.TrimSpace(resp.Stage)
+	stage := strings.TrimSpace(string(resp.Stage))
 	if stage == "" {
 		stage = "cdk_accepted"
 	}
 	updates := map[string]interface{}{
-		"remote_order_id": resp.OrderID,
+		"remote_order_id": int64(resp.OrderID),
 		"product_type":    productType,
 		"status":          status,
 		"stage":           stage,
 		"can_resubmit":    false,
 		"last_error_code": "",
-		"last_message":    firstNonEmpty(sanitizeUpstreamMessage("", resp.Message, 200), "已受理充值任务，正在排队处理"),
+		"last_message":    firstNonEmpty(sanitizeUpstreamMessage("", string(resp.Message), 200), "已受理充值任务，正在排队处理"),
 		"last_synced_at":  now,
 	}
 	if sealed := s.sealUpstreamCookie(resp.SessionCookie); sealed != "" {
 		updates["upstream_cookie"] = sealed
 	}
 	if resp.CDKStatus != "" {
-		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(resp.CDKStatus))
+		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(resp.CDKStatus)))
 	} else {
 		updates["cdk_status"] = "processing"
 	}
@@ -1274,7 +1262,7 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 	}
 	if res != nil {
 		if res.RedemptionToken != "" && rec.RedemptionToken == "" {
-			updates["redemption_token"] = res.RedemptionToken
+			updates["redemption_token"] = string(res.RedemptionToken)
 		}
 		if len(res.Events) > 0 {
 			safeEvents := make([]cdkOrderEvent, 0, len(res.Events))
@@ -1282,7 +1270,7 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 				safeEvents = append(safeEvents, cdkOrderEvent{
 					Stage:     ev.Stage,
 					Status:    ev.Status,
-					Message:   sanitizeUpstreamMessage("", ev.Message, 200),
+					Message:   flexString(sanitizeUpstreamMessage("", string(ev.Message), 200)),
 					CreatedAt: ev.CreatedAt,
 				})
 			}
@@ -1292,72 +1280,72 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 		}
 		if o := res.Order; o != nil {
 			if o.OrderID > 0 {
-				updates["remote_order_id"] = o.OrderID
+				updates["remote_order_id"] = int64(o.OrderID)
 			}
 			if o.Status != "" {
-				updates["status"] = strings.ToLower(strings.TrimSpace(o.Status))
+				updates["status"] = strings.ToLower(strings.TrimSpace(string(o.Status)))
 			}
 			if o.Stage != "" {
-				updates["stage"] = strings.TrimSpace(o.Stage)
+				updates["stage"] = strings.TrimSpace(string(o.Stage))
 			}
 			if o.CDKStatus != "" {
-				updates["cdk_status"] = strings.ToLower(strings.TrimSpace(o.CDKStatus))
+				updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(o.CDKStatus)))
 			}
 			if o.CanResubmit != nil {
-				updates["can_resubmit"] = *o.CanResubmit
+				updates["can_resubmit"] = bool(*o.CanResubmit)
 			}
-			if email := maskEmail(firstNonEmpty(o.AccountEmail, o.Email)); email != "" {
+			if email := maskEmail(firstNonEmpty(string(o.AccountEmail), string(o.Email))); email != "" {
 				updates["account_email_masked"] = email
 			}
-			if last4 := firstNonEmpty(o.CardLastFour, o.Last4); last4 != "" {
+			if last4 := firstNonEmpty(string(o.CardLastFour), string(o.Last4)); last4 != "" {
 				updates["card_last_four"] = last4
 			}
-			if renew := firstNonEmpty(o.RenewalStatus, o.AutoRenewStatus); renew != "" {
+			if renew := firstNonEmpty(string(o.RenewalStatus), string(o.AutoRenewStatus)); renew != "" {
 				updates["renewal_status"] = renew
 			}
 			if o.ErrorCode != "" {
-				updates["last_error_code"] = o.ErrorCode
+				updates["last_error_code"] = string(o.ErrorCode)
 			}
-			if msg := firstNonEmpty(o.UserMessage, o.FailureMessage, o.ErrorMessage, o.Message); msg != "" {
-				updates["last_message"] = sanitizeUpstreamMessage(o.ErrorCode, msg, 200)
+			if msg := firstNonEmpty(string(o.UserMessage), string(o.FailureMessage), string(o.ErrorMessage), string(o.Message)); msg != "" {
+				updates["last_message"] = sanitizeUpstreamMessage(string(o.ErrorCode), msg, 200)
 			}
 			if o.CaptchaKind != "" {
-				updates["captcha_kind"] = o.CaptchaKind
+				updates["captcha_kind"] = string(o.CaptchaKind)
 			}
 			if o.CaptchaState != "" {
-				updates["captcha_state"] = o.CaptchaState
+				updates["captcha_state"] = string(o.CaptchaState)
 			}
 			if exp := parseFlexibleTime(o.CaptchaExpires); exp != nil {
 				updates["captcha_expires_at"] = exp
 			}
 			if completedAt := parseFlexibleTime(o.CompletedAtRaw); completedAt != nil {
 				updates["completed_at"] = completedAt
-			} else if isRedemptionSucceeded(o.Status) && rec.CompletedAt == nil {
+			} else if isRedemptionSucceeded(string(o.Status)) && rec.CompletedAt == nil {
 				updates["completed_at"] = now
 			}
-			if plan := firstNonEmpty(o.PlanKey, o.Plan); plan != "" {
+			if plan := firstNonEmpty(string(o.PlanKey), string(o.Plan)); plan != "" {
 				updates["plan_key"] = plan
 			}
 			if o.PlanFlow != "" {
-				updates["plan_flow"] = o.PlanFlow
+				updates["plan_flow"] = string(o.PlanFlow)
 			}
-			if pt := inferProductType(product.RedeemProductHint, o.Product, firstNonEmpty(o.PlanKey, o.Plan), o.PlanFlow); pt != "" && rec.ProductType == "" {
+			if pt := inferProductType(product.RedeemProductHint, string(o.Product), firstNonEmpty(string(o.PlanKey), string(o.Plan)), string(o.PlanFlow)); pt != "" && rec.ProductType == "" {
 				updates["product_type"] = pt
 			}
 		}
 	}
 	if lookup != nil {
 		if lookup.Status != "" {
-			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(lookup.Status))
+			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(lookup.Status)))
 		}
-		updates["can_resubmit"] = lookup.CanResubmit
+		updates["can_resubmit"] = bool(lookup.CanResubmit)
 		if lookup.AccountEmail != "" {
-			updates["account_email_masked"] = maskEmail(lookup.AccountEmail)
+			updates["account_email_masked"] = maskEmail(string(lookup.AccountEmail))
 		}
 		if lookup.Plan != "" && rec.PlanKey == "" {
-			updates["plan_key"] = lookup.Plan
+			updates["plan_key"] = string(lookup.Plan)
 		}
-		if lookup.Used || strings.EqualFold(lookup.Status, "used") || strings.EqualFold(lookup.Status, "consumed") {
+		if bool(lookup.Used) || strings.EqualFold(string(lookup.Status), "used") || strings.EqualFold(string(lookup.Status), "consumed") {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "completed"
 			}
@@ -1369,19 +1357,19 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 					updates["completed_at"] = now
 				}
 			}
-		} else if strings.EqualFold(lookup.Status, "processing") || strings.EqualFold(lookup.Status, "reserved") {
+		} else if strings.EqualFold(string(lookup.Status), "processing") || strings.EqualFold(string(lookup.Status), "reserved") {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "processing"
 			}
 			updates["can_resubmit"] = false
-		} else if lookup.Found && strings.EqualFold(lookup.Status, "failed") {
+		} else if lookup.Found && strings.EqualFold(string(lookup.Status), "failed") {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "failed"
 			}
 		}
 		if lookup.Message != "" {
 			if _, hasMsg := updates["last_message"]; !hasMsg {
-				updates["last_message"] = sanitizeUpstreamMessage("", lookup.Message, 200)
+				updates["last_message"] = sanitizeUpstreamMessage("", string(lookup.Message), 200)
 			}
 		}
 	}
@@ -1414,20 +1402,20 @@ func (s *Service) RedeemCaptchaParams(ctx context.Context, orderNo, contact stri
 		return nil, err
 	}
 	if params.ExpiresAtMS > 0 {
-		t := time.UnixMilli(params.ExpiresAtMS)
+		t := time.UnixMilli(int64(params.ExpiresAtMS))
 		_ = s.db.Model(rec).Updates(map[string]interface{}{
 			"captcha_kind":       "stripe_3ds",
 			"captcha_expires_at": t,
-			"card_last_four":     firstNonEmpty(params.Last4, rec.CardLastFour),
+			"card_last_four":     firstNonEmpty(string(params.Last4), rec.CardLastFour),
 		}).Error
 	}
 	// Never persist or log params.ClientSecret.
 	return &RedeemCaptchaParamsResult{
-		PaymentIntentID: params.PaymentIntentID,
-		PublishableKey:  params.PublishableKey,
-		ClientSecret:    params.ClientSecret,
-		Last4:           params.Last4,
-		ExpiresAtMS:     params.ExpiresAtMS,
+		PaymentIntentID: string(params.PaymentIntentID),
+		PublishableKey:  string(params.PublishableKey),
+		ClientSecret:    string(params.ClientSecret),
+		Last4:           string(params.Last4),
+		ExpiresAtMS:     int64(params.ExpiresAtMS),
 	}, nil
 }
 
@@ -1456,19 +1444,19 @@ func (s *Service) RedeemCaptchaComplete(ctx context.Context, orderNo, contact st
 		"last_synced_at": now,
 	}
 	if resp.Status != "" {
-		updates["status"] = strings.ToLower(strings.TrimSpace(resp.Status))
+		updates["status"] = strings.ToLower(strings.TrimSpace(string(resp.Status)))
 	}
 	if resp.Stage != "" {
-		updates["stage"] = strings.TrimSpace(resp.Stage)
+		updates["stage"] = strings.TrimSpace(string(resp.Stage))
 	}
-	if resp.Granted {
+	if bool(resp.Granted) {
 		updates["captcha_state"] = "granted"
-	} else if resp.Expired {
+	} else if bool(resp.Expired) {
 		updates["captcha_state"] = "expired"
-	} else if resp.Exhausted {
+	} else if bool(resp.Exhausted) {
 		updates["captcha_state"] = "exhausted"
 	}
-	safeMsg := sanitizeUpstreamMessage("", resp.UserMessage, 200)
+	safeMsg := sanitizeUpstreamMessage("", string(resp.UserMessage), 200)
 	if safeMsg != "" {
 		updates["last_message"] = safeMsg
 	}
@@ -1476,13 +1464,13 @@ func (s *Service) RedeemCaptchaComplete(ctx context.Context, orderNo, contact st
 	_ = s.db.First(rec, rec.ID).Error
 
 	return &RedeemCaptchaCompleteResult{
-		Status:       resp.Status,
-		Stage:        resp.Stage,
-		Granted:      resp.Granted,
-		RetryAllowed: resp.RetryAllowed,
-		AttemptsLeft: resp.AttemptsLeft,
-		Exhausted:    resp.Exhausted,
-		Expired:      resp.Expired,
+		Status:       string(resp.Status),
+		Stage:        string(resp.Stage),
+		Granted:      bool(resp.Granted),
+		RetryAllowed: bool(resp.RetryAllowed),
+		AttemptsLeft: int(resp.AttemptsLeft),
+		Exhausted:    bool(resp.Exhausted),
+		Expired:      bool(resp.Expired),
 		UserMessage:  safeMsg,
 		Redemption:   buildCardRedemptionView(*card, product, rec, false),
 	}, nil
@@ -1528,15 +1516,15 @@ func (s *Service) CheckCardsRedeemGuard(ctx context.Context, orderNo string, car
 			lookup, lerr := client.LookupCDK(checkCtx, strings.TrimSpace(cards[i].Code))
 			cancel()
 			if lerr == nil && lookup != nil && lookup.Found {
-				st := strings.ToLower(strings.TrimSpace(lookup.Status))
-				if lookup.Used || st == "used" || st == "consumed" || st == "completed" {
+				st := strings.ToLower(strings.TrimSpace(string(lookup.Status)))
+				if bool(lookup.Used) || st == "used" || st == "consumed" || st == "completed" {
 					if recPtr, e := s.ensureCardRedemption(order.ID, cards[i].ID, &product); e == nil {
 						now := time.Now()
 						_ = s.db.Model(recPtr).Updates(map[string]interface{}{
 							"status":               "completed",
 							"cdk_status":           "used",
 							"can_resubmit":         false,
-							"account_email_masked": maskEmail(lookup.AccountEmail),
+							"account_email_masked": maskEmail(string(lookup.AccountEmail)),
 							"last_synced_at":       now,
 						}).Error
 					}

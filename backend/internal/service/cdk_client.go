@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -59,7 +60,7 @@ func inferProductType(hint, previewProduct, planKey, planFlow string) string {
 			return "claude"
 		case strings.Contains(s, "grok") || strings.Contains(s, "supergrok") || strings.Contains(s, "xai"):
 			return "grok"
-		case strings.Contains(s, "gemini") || strings.Contains(s, "google"):
+		case strings.Contains(s, "gemini") || strings.Contains(s, "google") || strings.HasPrefix(s, "ai_"):
 			return "gemini"
 		case strings.Contains(s, "nous") || strings.Contains(s, "hermes"):
 			return "nous"
@@ -299,16 +300,16 @@ func (c *cdkClient) cdkPrefix() string {
 
 type cdkEnvelope struct {
 	CodeRaw           json.RawMessage `json:"code"`
-	Msg               string          `json:"msg"`
-	Message           string          `json:"message"`
+	Msg               flexString      `json:"msg"`
+	Message           flexString      `json:"message"`
 	ErrorRaw          json.RawMessage `json:"error"`
-	ErrorCode         string          `json:"error_code"`
-	ReasonCode        string          `json:"reason_code"`
+	ErrorCode         flexString      `json:"error_code"`
+	ReasonCode        flexString      `json:"reason_code"`
 	Data              json.RawMessage `json:"data"`
 	Warnings          json.RawMessage `json:"warnings"`
-	CDKCode           string          `json:"cdk_code"`
-	RedemptionToken   string          `json:"redemption_token"`
-	HasSessionBinding bool            `json:"has_session_binding"`
+	CDKCode           flexString      `json:"cdk_code"`
+	RedemptionToken   flexString      `json:"redemption_token"`
+	HasSessionBinding flexBool        `json:"has_session_binding"`
 }
 
 func mergeCookieHeader(existing string, incoming []*http.Cookie) string {
@@ -425,9 +426,9 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 	var env cdkEnvelope
 	_ = json.Unmarshal(raw, &env)
 	codeNum, hasCodeNum, codeStr := parseEnvelopeCode(env.CodeRaw)
-	rawErrMsg := firstNonEmpty(env.Msg, env.Message)
-	errCode := firstNonEmpty(env.ErrorCode, codeStr)
-	reasonCode := strings.TrimSpace(env.ReasonCode)
+	rawErrMsg := firstNonEmpty(string(env.Msg), string(env.Message))
+	errCode := firstNonEmpty(string(env.ErrorCode), codeStr)
+	reasonCode := strings.TrimSpace(string(env.ReasonCode))
 	blockingCode := ""
 	var accountSummary json.RawMessage
 	hasErrorField := false
@@ -443,19 +444,19 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 			}
 		} else if strings.HasPrefix(errRawTrim, "{") {
 			var errObj struct {
-				Code           string          `json:"code"`
-				Message        string          `json:"message"`
-				Msg            string          `json:"msg"`
-				ReasonCode     string          `json:"reason_code"`
-				UpstreamCode   string          `json:"upstream_code"`
-				BlockingCode   string          `json:"blocking_code"`
+				Code           flexString      `json:"code"`
+				Message        flexString      `json:"message"`
+				Msg            flexString      `json:"msg"`
+				ReasonCode     flexString      `json:"reason_code"`
+				UpstreamCode   flexString      `json:"upstream_code"`
+				BlockingCode   flexString      `json:"blocking_code"`
 				AccountSummary json.RawMessage `json:"account_summary"`
 			}
 			if json.Unmarshal(env.ErrorRaw, &errObj) == nil {
-				errCode = firstNonEmpty(errCode, errObj.Code, errObj.ReasonCode)
-				reasonCode = firstNonEmpty(reasonCode, errObj.ReasonCode)
-				rawErrMsg = firstNonEmpty(rawErrMsg, errObj.Message, errObj.Msg)
-				blockingCode = strings.TrimSpace(errObj.BlockingCode)
+				errCode = firstNonEmpty(errCode, string(errObj.Code), string(errObj.ReasonCode))
+				reasonCode = firstNonEmpty(reasonCode, string(errObj.ReasonCode))
+				rawErrMsg = firstNonEmpty(rawErrMsg, string(errObj.Message), string(errObj.Msg))
+				blockingCode = strings.TrimSpace(string(errObj.BlockingCode))
 				if len(errObj.AccountSummary) > 0 && string(errObj.AccountSummary) != "null" {
 					accountSummary = errObj.AccountSummary
 				}
@@ -464,18 +465,18 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 	}
 
 	// Extract nested error_code inside data if present.
-	if errCode == "" && len(env.Data) > 0 && env.Data[0] == '{' {
+	if errCode == "" && isJSONObject(env.Data) {
 		var nested struct {
-			ErrorCode string `json:"error_code"`
-			Message   string `json:"message"`
-			Msg       string `json:"msg"`
+			ErrorCode flexString `json:"error_code"`
+			Message   flexString `json:"message"`
+			Msg       flexString `json:"msg"`
 		}
 		if json.Unmarshal(env.Data, &nested) == nil {
 			if nested.ErrorCode != "" {
-				errCode = nested.ErrorCode
+				errCode = string(nested.ErrorCode)
 			}
 			if rawErrMsg == "" {
-				rawErrMsg = firstNonEmpty(nested.Message, nested.Msg)
+				rawErrMsg = firstNonEmpty(string(nested.Message), string(nested.Msg))
 			}
 		}
 	}
@@ -498,11 +499,129 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 	}
 
 	// Unwrap {"code":0,"data":{...}} envelopes while supporting flat top-level JSON responses (cdk.popopu.cc).
-	payload := raw
-	if len(env.Data) > 0 && string(env.Data) != "null" && (hasCodeNum || env.Msg != "") {
-		payload = env.Data
+	trimmedRaw := bytes.TrimSpace(raw)
+	if len(trimmedRaw) > 0 && !json.Valid(trimmedRaw) {
+		return raw, nil, &env, nextCookie, resp.StatusCode, &CDKAPIError{
+			HTTPStatus:  resp.StatusCode,
+			SafeMessage: "代充服务返回了非 JSON 响应，请联系店主检查代充地址配置",
+			Retryable:   true,
+		}
+	}
+	payload := trimmedRaw
+	if isJSONObject(env.Data) && (hasCodeNum || codeStr != "" || env.Msg != "" || env.RedemptionToken == "") {
+		// Unwrap standard envelopes ({"code":0,"data":{...}}) or pure {"data":{...}} wrappers
+		// when top-level does not already carry flat redemption fields.
+		if hasCodeNum || codeStr != "" || env.Msg != "" {
+			payload = bytes.TrimSpace(env.Data)
+		} else {
+			var probe map[string]json.RawMessage
+			if json.Unmarshal(trimmedRaw, &probe) == nil {
+				_, hasOrder := probe["order"]
+				_, hasStatus := probe["status"]
+				_, hasPreflight := probe["preflight_token"]
+				_, hasCDKCode := probe["cdk_code"]
+				if !hasOrder && !hasStatus && !hasPreflight && !hasCDKCode {
+					payload = bytes.TrimSpace(env.Data)
+				}
+			}
+		}
 	}
 	return raw, payload, &env, nextCookie, resp.StatusCode, nil
+}
+
+// ============ Tolerant JSON field decoders for upstream self-hosted / ZovoCard APIs ============
+
+type flexString string
+
+func (s *flexString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err == nil {
+			*s = flexString(str)
+		}
+		return nil
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		// Ignore nested objects/arrays gracefully instead of aborting the whole struct unmarshal.
+		*s = ""
+		return nil
+	}
+	*s = flexString(string(trimmed))
+	return nil
+}
+
+func (s flexString) String() string { return string(s) }
+
+type flexInt64 int64
+
+func (n *flexInt64) UnmarshalJSON(data []byte) error {
+	*n = flexInt64(parseFlexibleInt64(data))
+	return nil
+}
+
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(data []byte) error {
+	*n = flexInt(parseFlexibleInt64(data))
+	return nil
+}
+
+type flexFloat64 float64
+
+func (f *flexFloat64) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*f = 0
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if json.Unmarshal(trimmed, &str) == nil {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(str), 64); err == nil {
+				*f = flexFloat64(v)
+			}
+		}
+		return nil
+	}
+	if v, err := strconv.ParseFloat(string(trimmed), 64); err == nil {
+		*f = flexFloat64(v)
+	}
+	return nil
+}
+
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*b = false
+		return nil
+	}
+	switch strings.ToLower(strings.Trim(string(trimmed), `"`)) {
+	case "true", "1", "yes":
+		*b = true
+	default:
+		*b = false
+	}
+	return nil
+}
+
+func flexBoolPtr(v *flexBool) *bool {
+	if v == nil {
+		return nil
+	}
+	b := bool(*v)
+	return &b
+}
+
+func isJSONObject(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -558,19 +677,20 @@ func unixToTime(n int64) *time.Time {
 // ============ Upstream DTOs ============
 
 type cdkPreviewResp struct {
-	RedemptionToken string          `json:"redemption_token"`
+	RedemptionToken flexString      `json:"redemption_token"`
+	Token           flexString      `json:"token"`
 	ExpiresAtRaw    json.RawMessage `json:"expires_at"`
-	ExpiresIn       int64           `json:"expires_in"`
-	Plan            string          `json:"plan"`
-	PlanKey         string          `json:"plan_key"`
-	PlanFlow        string          `json:"plan_flow"`
-	Product         string          `json:"product"`
-	ProductType     string          `json:"product_type"`
-	FundingCapMinor int64           `json:"funding_cap_minor"`
-	CDKStatus       string          `json:"cdk_status"`
-	Status          string          `json:"status"`
-	OrderID         int64           `json:"order_id"`
-	Notice          string          `json:"notice"`
+	ExpiresIn       flexInt64       `json:"expires_in"`
+	Plan            flexString      `json:"plan"`
+	PlanKey         flexString      `json:"plan_key"`
+	PlanFlow        flexString      `json:"plan_flow"`
+	Product         flexString      `json:"product"`
+	ProductType     flexString      `json:"product_type"`
+	FundingCapMinor flexInt64       `json:"funding_cap_minor"`
+	CDKStatus       flexString      `json:"cdk_status"`
+	Status          flexString      `json:"status"`
+	OrderID         flexInt64       `json:"order_id"`
+	Notice          flexString      `json:"notice"`
 	SessionCookie   string          `json:"-"`
 }
 
@@ -584,82 +704,83 @@ func (c *cdkClient) Preview(ctx context.Context, deviceID, cookie, code string) 
 	var out cdkPreviewResp
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &out); err != nil {
+			log.Printf("[cdk] preview unmarshal failed: %v", err)
 			return nil, errors.New("解析验码响应失败")
 		}
 	}
 	if out.RedemptionToken == "" {
-		out.RedemptionToken = env.RedemptionToken
+		out.RedemptionToken = flexString(firstNonEmpty(string(out.Token), string(env.RedemptionToken)))
 	}
 	out.SessionCookie = nextCookie
 	return &out, nil
 }
 
 type cdkPromotionInfo struct {
-	Kind            string `json:"kind"`
-	Eligible        *bool  `json:"eligible"`
-	DiscountPercent int    `json:"discount_percent"`
-	AmountMinor     int64  `json:"amount_minor"`
-	ListAmountMinor int64  `json:"list_amount_minor"`
-	Currency        string `json:"currency"`
-	AmountEstimated bool   `json:"amount_estimated"`
-	Reason          string `json:"reason"`
-	Message         string `json:"message"`
+	Kind            flexString `json:"kind"`
+	Eligible        *flexBool  `json:"eligible"`
+	DiscountPercent flexInt    `json:"discount_percent"`
+	AmountMinor     flexInt64  `json:"amount_minor"`
+	ListAmountMinor flexInt64  `json:"list_amount_minor"`
+	Currency        flexString `json:"currency"`
+	AmountEstimated flexBool   `json:"amount_estimated"`
+	Reason          flexString `json:"reason"`
+	Message         flexString `json:"message"`
 }
 
 type cdkPlanQuote struct {
-	Country              string  `json:"country"`
-	Currency             string  `json:"currency"`
-	Plan                 string  `json:"plan"`
-	AmountMinor          int64   `json:"amountMinor"`
-	AmountMinorSnake     int64   `json:"amount_minor"`
-	AmountMajor          float64 `json:"amountMajor"`
-	AmountMajorSnake     float64 `json:"amount_major"`
-	ListAmountMinor      int64   `json:"listAmountMinor"`
-	ListAmountMinorSnake int64   `json:"list_amount_minor"`
-	Discounted           bool    `json:"discounted"`
-	MinorUnitExponent    *int    `json:"minorUnitExponent"`
-	MinorUnitExpSnake    *int    `json:"minor_unit_exponent"`
+	Country              flexString  `json:"country"`
+	Currency             flexString  `json:"currency"`
+	Plan                 flexString  `json:"plan"`
+	AmountMinor          flexInt64   `json:"amountMinor"`
+	AmountMinorSnake     flexInt64   `json:"amount_minor"`
+	AmountMajor          flexFloat64 `json:"amountMajor"`
+	AmountMajorSnake     flexFloat64 `json:"amount_major"`
+	ListAmountMinor      flexInt64   `json:"listAmountMinor"`
+	ListAmountMinorSnake flexInt64   `json:"list_amount_minor"`
+	Discounted           flexBool    `json:"discounted"`
+	MinorUnitExponent    *flexInt    `json:"minorUnitExponent"`
+	MinorUnitExpSnake    *flexInt    `json:"minor_unit_exponent"`
 }
 
 type cdkPaymentMethodInfo struct {
-	Brand    string `json:"brand"`
-	CardType string `json:"card_brand"`
-	Last4    string `json:"last4"`
-	LastFour string `json:"last_four"`
-	ExpMonth int    `json:"exp_month"`
-	ExpYear  int    `json:"exp_year"`
-	Label    string `json:"label"`
+	Brand    flexString `json:"brand"`
+	CardType flexString `json:"card_brand"`
+	Last4    flexString `json:"last4"`
+	LastFour flexString `json:"last_four"`
+	ExpMonth flexInt    `json:"exp_month"`
+	ExpYear  flexInt    `json:"exp_year"`
+	Label    flexString `json:"label"`
 }
 
 type cdkSubscriptionSummary struct {
-	AccountID              string          `json:"account_id"`
-	MaskedAccount          string          `json:"masked_account"`
-	PlanType               string          `json:"plan_type"`
-	Plan                   string          `json:"plan"`
-	SubscriptionPlan       string          `json:"subscription_plan"`
-	Status                 string          `json:"status"`
-	HasActiveSubscription  *bool           `json:"has_active_subscription"`
-	WillRenew              *bool           `json:"will_renew"`
-	AutoRenew              *bool           `json:"auto_renew"`
-	CancelAtPeriodEnd      *bool           `json:"cancel_at_period_end"`
+	AccountID              flexString      `json:"account_id"`
+	MaskedAccount          flexString      `json:"masked_account"`
+	PlanType               flexString      `json:"plan_type"`
+	Plan                   flexString      `json:"plan"`
+	SubscriptionPlan       flexString      `json:"subscription_plan"`
+	Status                 flexString      `json:"status"`
+	HasActiveSubscription  *flexBool       `json:"has_active_subscription"`
+	WillRenew              *flexBool       `json:"will_renew"`
+	AutoRenew              *flexBool       `json:"auto_renew"`
+	CancelAtPeriodEnd      *flexBool       `json:"cancel_at_period_end"`
 	ExpiresAtRaw           json.RawMessage `json:"expires_at"`
 	ActiveUntilRaw         json.RawMessage `json:"active_until"`
 	PeriodEndRaw           json.RawMessage `json:"period_end"`
 	CurrentPeriodEndRaw    json.RawMessage `json:"current_period_end"`
 	RenewsAtRaw            json.RawMessage `json:"renews_at"`
 	CancelsAtRaw           json.RawMessage `json:"cancels_at"`
-	BillingCurrency        string          `json:"billing_currency"`
-	BillingPeriod          string          `json:"billing_period"`
-	PurchaseOriginPlatform string          `json:"purchase_origin_platform"`
-	OriginPlatform         string          `json:"origin_platform"`
-	SubscriptionSource     string          `json:"subscription_source"`
-	Source                 string          `json:"source"`
-	Processor              string          `json:"processor"`
-	IsDelinquent           *bool           `json:"is_delinquent"`
+	BillingCurrency        flexString      `json:"billing_currency"`
+	BillingPeriod          flexString      `json:"billing_period"`
+	PurchaseOriginPlatform flexString      `json:"purchase_origin_platform"`
+	OriginPlatform         flexString      `json:"origin_platform"`
+	SubscriptionSource     flexString      `json:"subscription_source"`
+	Source                 flexString      `json:"source"`
+	Processor              flexString      `json:"processor"`
+	IsDelinquent           *flexBool       `json:"is_delinquent"`
 	LastPaymentAtRaw       json.RawMessage `json:"last_payment_at"`
-	LastPaymentAmountMinor int64           `json:"last_payment_amount_minor"`
-	LastPaymentCurrency    string          `json:"last_payment_currency"`
-	LastPaymentStatus      string          `json:"last_payment_status"`
+	LastPaymentAmountMinor flexInt64       `json:"last_payment_amount_minor"`
+	LastPaymentCurrency    flexString      `json:"last_payment_currency"`
+	LastPaymentStatus      flexString      `json:"last_payment_status"`
 }
 
 func parseFlexibleInt64(raw json.RawMessage) int64 {
@@ -690,11 +811,11 @@ func parseFlexibleInt64(raw json.RawMessage) int64 {
 }
 
 type cdkBillingInvoice struct {
-	ID                string          `json:"id"`
-	Number            string          `json:"number"`
-	Status            string          `json:"status"`
-	Paid              bool            `json:"paid"`
-	Currency          string          `json:"currency"`
+	ID                flexString      `json:"id"`
+	Number            flexString      `json:"number"`
+	Status            flexString      `json:"status"`
+	Paid              flexBool        `json:"paid"`
+	Currency          flexString      `json:"currency"`
 	TotalRaw          json.RawMessage `json:"total"`
 	AmountPaidRaw     json.RawMessage `json:"amount_paid"`
 	AmountMinorRaw    json.RawMessage `json:"amount_minor"`
@@ -702,88 +823,145 @@ type cdkBillingInvoice struct {
 	CreatedRaw        json.RawMessage `json:"created"`
 	CreatedAtRaw      json.RawMessage `json:"created_at"`
 	PaidAtRaw         json.RawMessage `json:"paid_at"`
-	Description       string          `json:"description"`
-	HostedInvoiceURL  string          `json:"hosted_invoice_url"`
-	InvoicePDF        string          `json:"invoice_pdf"`
+	Description       flexString      `json:"description"`
+	HostedInvoiceURL  flexString      `json:"hosted_invoice_url"`
+	InvoicePDF        flexString      `json:"invoice_pdf"`
 }
 
 type cdkBillingCheckResp struct {
 	Summary    *cdkSubscriptionSummary `json:"summary"`
 	Invoices   []cdkBillingInvoice     `json:"invoices"`
-	InvoiceURL string                  `json:"invoice_url"`
+	InvoiceURL flexString              `json:"invoice_url"`
 }
 
 type cdkEligibility struct {
-	Allowed      *bool  `json:"allowed"`
-	Purpose      string `json:"purpose"`
-	BlockingCode string `json:"blocking_code"`
-	CurrentPlan  string `json:"current_plan"`
-	CurrentState string `json:"current_state"`
-	TargetPlan   string `json:"target_plan"`
-	Source       string `json:"source"`
+	Allowed      *flexBool  `json:"allowed"`
+	Purpose      flexString `json:"purpose"`
+	BlockingCode flexString `json:"blocking_code"`
+	CurrentPlan  flexString `json:"current_plan"`
+	CurrentState flexString `json:"current_state"`
+	TargetPlan   flexString `json:"target_plan"`
+	Source       flexString `json:"source"`
 }
 
 type cdkPreflightResp struct {
-	PreflightToken               string                      `json:"preflight_token"`
-	PreflightTokenCamel          string                      `json:"preflightToken"`
+	PreflightToken               flexString                  `json:"preflight_token"`
+	PreflightTokenCamel          flexString                  `json:"preflightToken"`
 	PreflightExpiresAtRaw        json.RawMessage             `json:"preflight_expires_at"`
 	PreflightExpiresCamel        json.RawMessage             `json:"preflightExpiresAt"`
 	ExpiresAtRaw                 json.RawMessage             `json:"expires_at"`
-	Eligible                     *bool                       `json:"eligible"`
-	Available                    *bool                       `json:"available"`
-	CanRedeem                    *bool                       `json:"can_redeem"`
-	CanRedeemCamel               *bool                       `json:"canRedeem"`
-	Eligibility                  *cdkEligibility             `json:"eligibility"`
-	AccountEmail                 string                      `json:"account_email"`
-	AccountEmailCamel            string                      `json:"accountEmail"`
-	MaskedAccount                string                      `json:"masked_account"`
-	Account                      string                      `json:"account"`
-	Email                        string                      `json:"email"`
-	CurrentPlan                  string                      `json:"current_plan"`
-	CurrentPlanCamel             string                      `json:"currentPlan"`
-	PlanType                     string                      `json:"plan_type"`
-	PlanTypeCamel                string                      `json:"planType"`
-	SubscriptionStatus           string                      `json:"subscription_status"`
-	SubscriptionStatusCamel      string                      `json:"subscriptionStatus"`
-	HasActiveSubscription        *bool                       `json:"has_active_subscription"`
-	WillRenew                    *bool                       `json:"will_renew"`
-	AutoRenew                    *bool                       `json:"auto_renew"`
-	CancelAtPeriodEnd            *bool                       `json:"cancel_at_period_end"`
+	Eligible                     *flexBool                   `json:"eligible"`
+	Available                    *flexBool                   `json:"available"`
+	CanRedeem                    *flexBool                   `json:"can_redeem"`
+	CanRedeemCamel               *flexBool                   `json:"canRedeem"`
+	EligibilityRaw               json.RawMessage             `json:"eligibility"`
+	Eligibility                  *cdkEligibility             `json:"-"`
+	AccountEmail                 flexString                  `json:"account_email"`
+	AccountEmailCamel            flexString                  `json:"accountEmail"`
+	MaskedAccount                flexString                  `json:"masked_account"`
+	Account                      flexString                  `json:"account"`
+	Email                        flexString                  `json:"email"`
+	CurrentPlan                  flexString                  `json:"current_plan"`
+	CurrentPlanCamel             flexString                  `json:"currentPlan"`
+	PlanType                     flexString                  `json:"plan_type"`
+	PlanTypeCamel                flexString                  `json:"planType"`
+	SubscriptionStatus           flexString                  `json:"subscription_status"`
+	SubscriptionStatusCamel      flexString                  `json:"subscriptionStatus"`
+	HasActiveSubscription        *flexBool                   `json:"has_active_subscription"`
+	WillRenew                    *flexBool                   `json:"will_renew"`
+	AutoRenew                    *flexBool                   `json:"auto_renew"`
+	CancelAtPeriodEnd            *flexBool                   `json:"cancel_at_period_end"`
 	ActiveUntilRaw               json.RawMessage             `json:"active_until"`
 	PeriodEndRaw                 json.RawMessage             `json:"period_end"`
 	CurrentPeriodEndRaw          json.RawMessage             `json:"current_period_end"`
 	PlanExpiresAtRaw             json.RawMessage             `json:"plan_expires_at"`
 	RenewsAtRaw                  json.RawMessage             `json:"renews_at"`
 	CancelsAtRaw                 json.RawMessage             `json:"cancels_at"`
-	PurchaseOriginPlatform       string                      `json:"purchase_origin_platform"`
-	SubscriptionSource           string                      `json:"subscription_source"`
-	IsDelinquent                 *bool                       `json:"is_delinquent"`
+	PurchaseOriginPlatform       flexString                  `json:"purchase_origin_platform"`
+	SubscriptionSource           flexString                  `json:"subscription_source"`
+	IsDelinquent                 *flexBool                   `json:"is_delinquent"`
 	LastPaymentAtRaw             json.RawMessage             `json:"last_payment_at"`
-	LastPaymentAmountMinor       int64                       `json:"last_payment_amount_minor"`
-	LastPaymentCurrency          string                      `json:"last_payment_currency"`
-	LastPaymentStatus            string                      `json:"last_payment_status"`
-	PaymentMethod                *cdkPaymentMethodInfo       `json:"payment_method"`
-	PaymentMethodCamel           *cdkPaymentMethodInfo       `json:"paymentMethod"`
-	DefaultPaymentMethod         *cdkPaymentMethodInfo       `json:"default_payment_method"`
-	DefaultCard                  *cdkPaymentMethodInfo       `json:"default_card"`
-	PaymentMethodText            string                      `json:"payment_method_label"`
-	PaymentCountry               string                      `json:"payment_country"`
-	PaymentCurrency              string                      `json:"payment_currency"`
-	BlockingReason               string                      `json:"blocking_reason"`
-	BlockingReasonCamel          string                      `json:"blockingReason"`
-	QuoteError                   string                      `json:"quote_error"`
-	QuoteErrorCamel              string                      `json:"quoteError"`
-	Promotions                   map[string]cdkPromotionInfo `json:"promotions"`
-	Quotes                       map[string]cdkPlanQuote     `json:"quotes"`
-	Subscription                 *cdkSubscriptionSummary     `json:"subscription"`
-	SubscriptionInfo             *cdkSubscriptionSummary     `json:"subscription_info"`
-	SubscriptionRecoveryRequired bool                        `json:"subscription_recovery_required"`
-	RecoveryMessage              string                      `json:"recovery_message"`
+	LastPaymentAmountMinor       flexInt64                   `json:"last_payment_amount_minor"`
+	LastPaymentCurrency          flexString                  `json:"last_payment_currency"`
+	LastPaymentStatus            flexString                  `json:"last_payment_status"`
+	PaymentMethodRaw             json.RawMessage             `json:"payment_method"`
+	PaymentMethodCamelRaw        json.RawMessage             `json:"paymentMethod"`
+	DefaultPaymentMethodRaw      json.RawMessage             `json:"default_payment_method"`
+	DefaultCardRaw               json.RawMessage             `json:"default_card"`
+	PaymentMethod                *cdkPaymentMethodInfo       `json:"-"`
+	PaymentMethodText            flexString                  `json:"payment_method_label"`
+	PaymentCountry               flexString                  `json:"payment_country"`
+	PaymentCurrency              flexString                  `json:"payment_currency"`
+	BlockingReason               flexString                  `json:"blocking_reason"`
+	BlockingReasonCamel          flexString                  `json:"blockingReason"`
+	QuoteError                   flexString                  `json:"quote_error"`
+	QuoteErrorCamel              flexString                  `json:"quoteError"`
+	PromotionsRaw                json.RawMessage             `json:"promotions"`
+	QuotesRaw                    json.RawMessage             `json:"quotes"`
+	Promotions                   map[string]cdkPromotionInfo `json:"-"`
+	Quotes                       map[string]cdkPlanQuote     `json:"-"`
+	SubscriptionRaw              json.RawMessage             `json:"subscription"`
+	SubscriptionInfoRaw          json.RawMessage             `json:"subscription_info"`
+	Subscription                 *cdkSubscriptionSummary     `json:"-"`
+	SubscriptionInfo             *cdkSubscriptionSummary     `json:"-"`
+	SubscriptionRecoveryRequired flexBool                    `json:"subscription_recovery_required"`
+	RecoveryMessage              flexString                  `json:"recovery_message"`
 	WarningsRaw                  json.RawMessage             `json:"warnings"`
 	TopWarningsRaw               json.RawMessage             `json:"-"`
-	Summary                      string                      `json:"summary"`
-	Message                      string                      `json:"message"`
+	Summary                      flexString                  `json:"summary"`
+	Message                      flexString                  `json:"message"`
 	SessionCookie                string                      `json:"-"`
+}
+
+func (pf *cdkPreflightResp) hydrateNested() {
+	if isJSONObject(pf.EligibilityRaw) {
+		var el cdkEligibility
+		if json.Unmarshal(pf.EligibilityRaw, &el) == nil {
+			pf.Eligibility = &el
+		}
+	}
+	for _, raw := range []json.RawMessage{pf.PaymentMethodRaw, pf.PaymentMethodCamelRaw, pf.DefaultPaymentMethodRaw, pf.DefaultCardRaw} {
+		t := bytes.TrimSpace(raw)
+		if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+			continue
+		}
+		if t[0] == '{' {
+			var pm cdkPaymentMethodInfo
+			if json.Unmarshal(t, &pm) == nil {
+				pf.PaymentMethod = &pm
+				break
+			}
+		} else if t[0] == '"' && pf.PaymentMethodText == "" {
+			var s string
+			if json.Unmarshal(t, &s) == nil {
+				pf.PaymentMethodText = flexString(s)
+			}
+		}
+	}
+	if isJSONObject(pf.PromotionsRaw) {
+		var promos map[string]cdkPromotionInfo
+		if json.Unmarshal(pf.PromotionsRaw, &promos) == nil {
+			pf.Promotions = promos
+		}
+	}
+	if isJSONObject(pf.QuotesRaw) {
+		var quotes map[string]cdkPlanQuote
+		if json.Unmarshal(pf.QuotesRaw, &quotes) == nil {
+			pf.Quotes = quotes
+		}
+	}
+	if isJSONObject(pf.SubscriptionRaw) {
+		var sub cdkSubscriptionSummary
+		if json.Unmarshal(pf.SubscriptionRaw, &sub) == nil {
+			pf.Subscription = &sub
+		}
+	}
+	if isJSONObject(pf.SubscriptionInfoRaw) {
+		var sub cdkSubscriptionSummary
+		if json.Unmarshal(pf.SubscriptionInfoRaw, &sub) == nil {
+			pf.SubscriptionInfo = &sub
+		}
+	}
 }
 
 func parseCDKWarnings(raws ...json.RawMessage) []string {
@@ -850,8 +1028,10 @@ func (c *cdkClient) Preflight(ctx context.Context, deviceID, cookie, redemptionT
 	var out cdkPreflightResp
 	if len(respPayload) > 0 {
 		if err := json.Unmarshal(respPayload, &out); err != nil {
+			log.Printf("[cdk] preflight unmarshal failed: %v", err)
 			return nil, errors.New("解析预检响应失败")
 		}
+		out.hydrateNested()
 	}
 	out.TopWarningsRaw = env.Warnings
 	out.SessionCookie = nextCookie
@@ -928,9 +1108,10 @@ func (c *cdkClient) BillingCheck(ctx context.Context, session string) (*cdkBilli
 }
 
 type cdkRecoverResp struct {
-	Status        string            `json:"status"`
-	Message       string            `json:"message"`
-	Preflight     *cdkPreflightResp `json:"preflight"`
+	Status        flexString        `json:"status"`
+	Message       flexString        `json:"message"`
+	PreflightRaw  json.RawMessage   `json:"preflight"`
+	Preflight     *cdkPreflightResp `json:"-"`
 	SessionCookie string            `json:"-"`
 }
 
@@ -947,7 +1128,15 @@ func (c *cdkClient) RecoverSubscription(ctx context.Context, deviceID, cookie, r
 	var out cdkRecoverResp
 	if len(respPayload) > 0 {
 		if err := json.Unmarshal(respPayload, &out); err != nil {
+			log.Printf("[cdk] recover unmarshal failed: %v", err)
 			return nil, errors.New("解析订阅解除响应失败")
+		}
+		if isJSONObject(out.PreflightRaw) {
+			var pf cdkPreflightResp
+			if json.Unmarshal(out.PreflightRaw, &pf) == nil {
+				pf.hydrateNested()
+				out.Preflight = &pf
+			}
 		}
 	}
 	out.SessionCookie = nextCookie
@@ -955,15 +1144,15 @@ func (c *cdkClient) RecoverSubscription(ctx context.Context, deviceID, cookie, r
 }
 
 type cdkRedeemResp struct {
-	ID                 int64          `json:"id"`
-	OrderID            int64          `json:"order_id"`
-	Status             string         `json:"status"`
-	Stage              string         `json:"stage"`
-	CDKStatus          string         `json:"cdk_status"`
-	AsyncCardSelection bool           `json:"async_card_selection"`
-	Message            string         `json:"message"`
-	Order              *cdkRedeemResp `json:"order"`
-	SessionCookie      string         `json:"-"`
+	ID                 flexInt64       `json:"id"`
+	OrderID            flexInt64       `json:"order_id"`
+	Status             flexString      `json:"status"`
+	Stage              flexString      `json:"stage"`
+	CDKStatus          flexString      `json:"cdk_status"`
+	AsyncCardSelection flexBool        `json:"async_card_selection"`
+	Message            flexString      `json:"message"`
+	OrderRaw           json.RawMessage `json:"order"`
+	SessionCookie      string          `json:"-"`
 }
 
 func (c *cdkClient) Redeem(ctx context.Context, deviceID, cookie, redemptionToken, preflightToken, session, clientRequestID string) (*cdkRedeemResp, error) {
@@ -986,21 +1175,24 @@ func (c *cdkClient) Redeem(ctx context.Context, deviceID, cookie, redemptionToke
 	var out cdkRedeemResp
 	if len(respPayload) > 0 {
 		if err := json.Unmarshal(respPayload, &out); err != nil {
+			log.Printf("[cdk] redeem unmarshal failed: %v", err)
 			return nil, errors.New("解析提交充值响应失败")
 		}
 	}
-	if out.Order != nil {
-		inner := *out.Order
-		if inner.Message == "" {
-			inner.Message = out.Message
+	if isJSONObject(out.OrderRaw) {
+		var inner cdkRedeemResp
+		if json.Unmarshal(out.OrderRaw, &inner) == nil {
+			if inner.Message == "" {
+				inner.Message = out.Message
+			}
+			if inner.Status == "" {
+				inner.Status = out.Status
+			}
+			if inner.CDKStatus == "" {
+				inner.CDKStatus = out.CDKStatus
+			}
+			out = inner
 		}
-		if inner.Status == "" {
-			inner.Status = out.Status
-		}
-		if inner.CDKStatus == "" {
-			inner.CDKStatus = out.CDKStatus
-		}
-		out = inner
 	}
 	if out.OrderID == 0 && out.ID > 0 {
 		out.OrderID = out.ID
@@ -1010,57 +1202,72 @@ func (c *cdkClient) Redeem(ctx context.Context, deviceID, cookie, redemptionToke
 }
 
 type cdkOrderEvent struct {
-	Stage     string `json:"stage"`
-	Status    string `json:"status"`
-	Message   string `json:"message"`
-	CreatedAt string `json:"created_at"`
+	Stage     flexString `json:"stage"`
+	Status    flexString `json:"status"`
+	Message   flexString `json:"message"`
+	CreatedAt flexString `json:"created_at"`
 }
 
 type cdkOrderSnapshot struct {
-	ID              int64           `json:"id"`
-	OrderID         int64           `json:"order_id"`
-	Status          string          `json:"status"`
-	Stage           string          `json:"stage"`
-	CDKStatus       string          `json:"cdk_status"`
-	CanResubmit     *bool           `json:"can_resubmit"`
-	Product         string          `json:"product"`
-	Plan            string          `json:"plan"`
-	PlanKey         string          `json:"plan_key"`
-	PlanFlow        string          `json:"plan_flow"`
-	AccountEmail    string          `json:"account_email"`
-	Email           string          `json:"email"`
-	CardLastFour    string          `json:"card_last_four"`
-	Last4           string          `json:"last4"`
-	RenewalStatus   string          `json:"renewal_status"`
-	AutoRenewStatus string          `json:"auto_renew_status"`
-	FailureMessage  string          `json:"failure_message"`
-	ErrorMessage    string          `json:"error_message"`
-	ErrorCode       string          `json:"error_code"`
-	UserMessage     string          `json:"user_message"`
-	Message         string          `json:"message"`
-	CaptchaKind     string          `json:"captcha_kind"`
-	CaptchaState    string          `json:"captcha_state"`
+	ID              flexInt64       `json:"id"`
+	OrderID         flexInt64       `json:"order_id"`
+	Status          flexString      `json:"status"`
+	Stage           flexString      `json:"stage"`
+	CDKStatus       flexString      `json:"cdk_status"`
+	CanResubmit     *flexBool       `json:"can_resubmit"`
+	Product         flexString      `json:"product"`
+	Plan            flexString      `json:"plan"`
+	PlanKey         flexString      `json:"plan_key"`
+	PlanFlow        flexString      `json:"plan_flow"`
+	AccountEmail    flexString      `json:"account_email"`
+	Email           flexString      `json:"email"`
+	CardLastFour    flexString      `json:"card_last_four"`
+	Last4           flexString      `json:"last4"`
+	RenewalStatus   flexString      `json:"renewal_status"`
+	AutoRenewStatus flexString      `json:"auto_renew_status"`
+	FailureMessage  flexString      `json:"failure_message"`
+	ErrorMessage    flexString      `json:"error_message"`
+	ErrorCode       flexString      `json:"error_code"`
+	UserMessage     flexString      `json:"user_message"`
+	Message         flexString      `json:"message"`
+	CaptchaKind     flexString      `json:"captcha_kind"`
+	CaptchaState    flexString      `json:"captcha_state"`
 	CaptchaExpires  json.RawMessage `json:"captcha_expires_at"`
 	CompletedAtRaw  json.RawMessage `json:"completed_at"`
 }
 
 type cdkResultResp struct {
-	Order           *cdkOrderSnapshot `json:"order"`
-	Events          []cdkOrderEvent   `json:"events"`
-	RedemptionToken string            `json:"redemption_token"`
+	OrderRaw        json.RawMessage   `json:"order"`
+	EventsRaw       json.RawMessage   `json:"events"`
+	Order           *cdkOrderSnapshot `json:"-"`
+	Events          []cdkOrderEvent   `json:"-"`
+	RedemptionToken flexString        `json:"redemption_token"`
 	SessionCookie   string            `json:"-"`
 }
 
 func parseResultPayload(payload []byte, env *cdkEnvelope) (*cdkResultResp, error) {
 	out := &cdkResultResp{}
 	if env != nil {
-		out.RedemptionToken = env.RedemptionToken
+		out.RedemptionToken = flexString(env.RedemptionToken)
 	}
 	if len(payload) == 0 || string(payload) == "null" {
 		return out, nil
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
+		log.Printf("[cdk] result unmarshal failed: %v", err)
 		return nil, errors.New("解析充值进度响应失败")
+	}
+	if isJSONObject(out.OrderRaw) {
+		var ord cdkOrderSnapshot
+		if json.Unmarshal(out.OrderRaw, &ord) == nil {
+			out.Order = &ord
+		}
+	}
+	if t := bytes.TrimSpace(out.EventsRaw); len(t) > 0 && t[0] == '[' {
+		var evs []cdkOrderEvent
+		if json.Unmarshal(t, &evs) == nil {
+			out.Events = evs
+		}
 	}
 	// Some endpoints place order fields directly at top-level instead of under order.
 	if out.Order == nil {
@@ -1142,15 +1349,15 @@ func (c *cdkClient) OpenAPIOrder(ctx context.Context, remoteOrderID int64) (*cdk
 
 type cdkLookupResp struct {
 	Found        bool            `json:"-"`
-	CDKCode      string          `json:"cdk_code"`
-	Status       string          `json:"status"`
-	Used         bool            `json:"used"`
-	CanResubmit  bool            `json:"can_resubmit"`
-	Message      string          `json:"message"`
-	AccountEmail string          `json:"account_email"`
-	Plan         string          `json:"plan"`
+	CDKCode      flexString      `json:"cdk_code"`
+	Status       flexString      `json:"status"`
+	Used         flexBool        `json:"used"`
+	CanResubmit  flexBool        `json:"can_resubmit"`
+	Message      flexString      `json:"message"`
+	AccountEmail flexString      `json:"account_email"`
+	Plan         flexString      `json:"plan"`
 	UsedAtRaw    json.RawMessage `json:"used_at"`
-	Notes        string          `json:"notes"`
+	Notes        flexString      `json:"notes"`
 }
 
 func (c *cdkClient) LookupCDK(ctx context.Context, code string) (*cdkLookupResp, error) {
@@ -1176,6 +1383,7 @@ func (c *cdkClient) LookupCDK(ctx context.Context, code string) (*cdkLookupResp,
 	var out cdkLookupResp
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &out); err != nil {
+			log.Printf("[cdk] lookup unmarshal failed: %v", err)
 			return nil, errors.New("解析卡密状态失败")
 		}
 	}
@@ -1184,12 +1392,12 @@ func (c *cdkClient) LookupCDK(ctx context.Context, code string) (*cdkLookupResp,
 }
 
 type cdkNativeCaptchaParams struct {
-	PaymentIntentID string          `json:"paymentIntentId"`
-	PublishableKey  string          `json:"publishableKey"`
-	ClientSecret    string          `json:"clientSecret"`
-	Last4           string          `json:"last4"`
+	PaymentIntentID flexString      `json:"paymentIntentId"`
+	PublishableKey  flexString      `json:"publishableKey"`
+	ClientSecret    flexString      `json:"clientSecret"`
+	Last4           flexString      `json:"last4"`
 	ExpiresAtRaw    json.RawMessage `json:"expiresAt"`
-	ExpiresAtMS     int64           `json:"expires_at_ms"`
+	ExpiresAtMS     flexInt64       `json:"expires_at_ms"`
 }
 
 func (c *cdkClient) NativeCaptchaParams(ctx context.Context, deviceID, cookie, redemptionToken string) (*cdkNativeCaptchaParams, error) {
@@ -1202,26 +1410,27 @@ func (c *cdkClient) NativeCaptchaParams(ctx context.Context, deviceID, cookie, r
 	var out cdkNativeCaptchaParams
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &out); err != nil {
+			log.Printf("[cdk] captcha params unmarshal failed: %v", err)
 			return nil, errors.New("解析安全验证参数失败")
 		}
 	}
 	if out.ExpiresAtMS == 0 {
 		if t := parseFlexibleTime(out.ExpiresAtRaw); t != nil {
-			out.ExpiresAtMS = t.UnixMilli()
+			out.ExpiresAtMS = flexInt64(t.UnixMilli())
 		}
 	}
 	return &out, nil
 }
 
 type cdkNativeCaptchaComplete struct {
-	Status       string `json:"status"`
-	Stage        string `json:"stage"`
-	Granted      bool   `json:"granted"`
-	RetryAllowed bool   `json:"retry_allowed"`
-	AttemptsLeft int    `json:"attempts_left"`
-	Exhausted    bool   `json:"exhausted"`
-	Expired      bool   `json:"expired"`
-	UserMessage  string `json:"user_message"`
+	Status       flexString `json:"status"`
+	Stage        flexString `json:"stage"`
+	Granted      flexBool   `json:"granted"`
+	RetryAllowed flexBool   `json:"retry_allowed"`
+	AttemptsLeft flexInt    `json:"attempts_left"`
+	Exhausted    flexBool   `json:"exhausted"`
+	Expired      flexBool   `json:"expired"`
+	UserMessage  flexString `json:"user_message"`
 }
 
 func (c *cdkClient) NativeCaptchaComplete(ctx context.Context, deviceID, cookie, redemptionToken string) (*cdkNativeCaptchaComplete, error) {
@@ -1234,6 +1443,7 @@ func (c *cdkClient) NativeCaptchaComplete(ctx context.Context, deviceID, cookie,
 	var out cdkNativeCaptchaComplete
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &out); err != nil {
+			log.Printf("[cdk] captcha complete unmarshal failed: %v", err)
 			return nil, errors.New("解析验证提交响应失败")
 		}
 	}

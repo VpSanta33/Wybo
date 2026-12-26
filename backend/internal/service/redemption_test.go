@@ -1003,3 +1003,136 @@ func TestSelfHostedCDKPopopuProtocolCookieFlatAndErrors(t *testing.T) {
 		t.Fatalf("expected POST for result & lookup on self_hosted, got result=%s lookup=%s", gotResultMethod, gotLookupMethod)
 	}
 }
+
+func TestSelfHostedCDKTolerantStringIDsAndFlexibleFields(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/api/v1/cdk/preview":
+			var req map[string]string
+			_ = json.Unmarshal(body, &req)
+			if req["code"] == "CDK-HTML-200" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte("<!doctype html><html><body>Not an API endpoint</body></html>"))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			http.SetCookie(w, &http.Cookie{Name: "cdk_session", Value: "sess_flex_1", Path: "/", HttpOnly: true})
+			// Upstream encodes 64-bit integer IDs/numbers as strings and uses non-string shapes for optional fields.
+			_, _ = w.Write([]byte(`{
+				"redemption_token": "rtok_flex_1",
+				"expires_in": "900",
+				"funding_cap_minor": "2000",
+				"order_id": "9876543210123456",
+				"plan": "plus",
+				"plan_flow": "gpt_plus_direct",
+				"product": "gpt",
+				"status": 0,
+				"notice": {"zh": "提示对象"}
+			}`))
+		case "/api/v1/cdk/preflight":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"preflight_token": "pftok_flex_1",
+				"eligible": "true",
+				"account_email": "flex@example.com",
+				"current_plan": "free",
+				"payment_method": "VISA **** 6183",
+				"last_payment_amount_minor": "98214",
+				"last_payment_currency": "PHP",
+				"promotions": [],
+				"quotes": []
+			}`))
+		case "/api/v1/cdk/redeem":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"order": {
+					"order_id": "8888888888888888",
+					"status": "awaiting_card",
+					"stage": "cdk_accepted"
+				}
+			}`))
+		case "/api/v1/cdk/result":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"order": {
+					"id": "8888888888888888",
+					"status": "completed",
+					"stage": "completed",
+					"cdk_status": "used"
+				},
+				"events": [
+					{"stage": "cdk_accepted", "status": "awaiting_card", "message": "已受理", "created_at": 1735200000}
+				]
+			}`))
+		case "/api/v1/lookup/cdk":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"cdk_lookup_not_found","message":"not found"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	})
+	ctx := context.Background()
+
+	// 1. Non-JSON HTML HTTP 200 response produces a clear configuration error instead of opaque parse failure.
+	htmlOrder, htmlCard := setupDirectRedeemOrder(t, svc, "ChatGPT Plus HTML", "gpt", "CDK-HTML-200", 0)
+	if _, err := svc.RedeemStartPreview(ctx, htmlOrder.OrderNo, htmlOrder.Contact, htmlCard.ID); err == nil || !strings.Contains(err.Error(), "非 JSON 响应") {
+		t.Fatalf("expected non-JSON response error, got %v", err)
+	}
+
+	// 2. String-encoded int64 IDs/numbers, integer status, object notice, array promotions/quotes, string payment_method.
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus Flex", "gpt", "CDK-FLEX-1", 0)
+	prev, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("tolerant preview failed: %v", err)
+	}
+	if prev.FundingCapMinor != 2000 {
+		t.Fatalf("expected FundingCapMinor=2000, got %d", prev.FundingCapMinor)
+	}
+	var rec model.CardRedemption
+	if err := svc.db.Where("card_id = ?", card.ID).First(&rec).Error; err != nil {
+		t.Fatalf("load rec: %v", err)
+	}
+	if rec.RemoteOrderID != 9876543210123456 {
+		t.Fatalf("expected RemoteOrderID=9876543210123456, got %d", rec.RemoteOrderID)
+	}
+
+	pf, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok_flex"}`)
+	if err != nil {
+		t.Fatalf("tolerant preflight failed: %v", err)
+	}
+	if !pf.Eligible || pf.PaymentMethod != "VISA **** 6183" || pf.LastPaymentAmount != "PHP 982.14" {
+		t.Fatalf("unexpected tolerant preflight result: %+v", pf)
+	}
+
+	sub, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, pf.PreflightToken, "")
+	if err != nil {
+		t.Fatalf("tolerant submit failed: %v", err)
+	}
+	if !sub.InProgress || sub.Status != "awaiting_card" {
+		t.Fatalf("unexpected tolerant submit result: %+v", sub)
+	}
+
+	st, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("tolerant sync failed: %v", err)
+	}
+	if !st.Succeeded || len(st.Events) != 1 || st.Events[0].CreatedAt != "1735200000" {
+		t.Fatalf("unexpected tolerant sync result: %+v", st)
+	}
+	if err := svc.db.Where("card_id = ?", card.ID).First(&rec).Error; err != nil {
+		t.Fatalf("reload rec: %v", err)
+	}
+	if rec.RemoteOrderID != 8888888888888888 {
+		t.Fatalf("expected updated RemoteOrderID=8888888888888888, got %d", rec.RemoteOrderID)
+	}
+}
