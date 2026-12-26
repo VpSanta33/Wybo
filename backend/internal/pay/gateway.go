@@ -61,6 +61,8 @@ func Build(code string, cfg map[string]string) (Gateway, bool) {
 		return NewEpay(cfg), true
 	case model.GatewayNiuniu:
 		return NewNiuniu(cfg), true
+	case model.GatewayCyberpay:
+		return NewCyberpay(cfg), true
 	case model.GatewayStripe:
 		return NewStripe(cfg), true
 	case model.GatewayDujiao:

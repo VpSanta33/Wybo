@@ -28,10 +28,30 @@ export function parseNiuniuTypes(raw?: string): string[] {
   return parsed.length ? [...new Set(parsed)] : ["alipay"];
 }
 
+export const cyberpayTypeOptions = [
+  { value: "alipay", label: "支付宝" },
+  { value: "wxpay", label: "微信支付" },
+  { value: "qqpay", label: "QQ 钱包" },
+  { value: "bank", label: "云闪付" },
+  { value: "jdpay", label: "京东支付" },
+] as const;
+
+export const cyberpayTypeLabels: Record<string, string> = Object.fromEntries(
+  cyberpayTypeOptions.map((o) => [o.value, o.label]),
+);
+
+export function parseCyberpayTypes(raw?: string): string[] {
+  const parsed = (raw || "alipay,wxpay")
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v in cyberpayTypeLabels);
+  return parsed.length ? [...new Set(parsed)] : ["alipay", "wxpay"];
+}
+
 export function paymentChoiceKey(
   g: Pick<PaymentGateway, "code" | "payment_type">,
 ) {
-  return g.code === "niuniupay" && g.payment_type
+  return (g.code === "niuniupay" || g.code === "cyberpay") && g.payment_type
     ? `${g.code}:${g.payment_type}`
     : g.code;
 }
@@ -62,6 +82,7 @@ export function paymentLogo(code: string) {
     stripe: "/payments/stripe.svg",
     epay: "/payments/epay.svg",
     niuniupay: "/payments/niuniupay.svg",
+    cyberpay: "/payments/cyberpay.svg",
     dujiaopay: "/payments/dujiaopay.webp",
     bepusdt: "/payments/bepusdt.svg",
   };
@@ -90,6 +111,13 @@ export function defaultPaymentName(
     return (
       parseNiuniuTypes(values.type)
         .map((v) => niuniuTypeLabels[v])
+        .filter(Boolean)
+        .join(" / ") || "在线支付"
+    );
+  if (code === "cyberpay")
+    return (
+      parseCyberpayTypes(values.type)
+        .map((v) => cyberpayTypeLabels[v])
         .filter(Boolean)
         .join(" / ") || "在线支付"
     );

@@ -18,6 +18,8 @@ func TestCustomerGatewayDescriptionsMatchConfiguredMethods(t *testing.T) {
 		{"epay", `{"api_url":"https://pay.example.test","pid":"test-merchant","key":"test-only-merchant-secret"}`, "支付宝", false},
 		{"epay", `{"type":"wxpay"}`, "微信支付", false},
 		{"niuniupay", `{"api_url":"https://pay.example.test","pid":"1001","key":"test-only-key"}`, "支付宝", false},
+		{"cyberpay", `{"api_url":"https://node.zoomcdn.net","pid":"1008","key":"test-only-cyber","type":"alipay"}`, "支付宝", false},
+		{"cyberpay", `{"type":"wxpay"}`, "微信支付", false},
 		{"stripe", `{"secret_key":"test-only-stripe-secret","webhook_secret":"test-only-hook-secret","payment_methods":"alipay"}`, "支付宝", false},
 		{"stripe", `{"payment_methods":"card,wechat_pay"}`, "银行卡 / 微信支付", false},
 		{"stripe", `{"payment_methods":"auto"}`, "银行卡 / 支付宝 / 微信", false},
@@ -30,8 +32,14 @@ func TestCustomerGatewayDescriptionsMatchConfiguredMethods(t *testing.T) {
 		must(t, err)
 		found := false
 		for _, row := range rows {
-			if row.Code == model.GatewayNiuniu && row.CashierFeeBps != 350 || row.Code != model.GatewayNiuniu && row.CashierFeeBps != 0 {
-				t.Fatalf("incorrect customer cashier fee: %+v", row)
+			wantFee := int64(0)
+			if row.Code == model.GatewayNiuniu {
+				wantFee = 350
+			} else if row.Code == model.GatewayCyberpay && (row.PaymentType == "alipay" || row.PaymentType == "wxpay") {
+				wantFee = 500
+			}
+			if row.CashierFeeBps != wantFee {
+				t.Fatalf("incorrect customer cashier fee (want %d): %+v", wantFee, row)
 			}
 			if row.Code == tc.code {
 				found = true
@@ -90,6 +98,7 @@ func TestCustomerGatewaysOnlyShowEnabledCompleteConfiguration(t *testing.T) {
 	}{
 		{"epay", `{"api_url":"https://pay.example.test","pid":"test-id","key":"test-only-key"}`, []string{"api_url", "pid", "key"}},
 		{"niuniupay", `{"api_url":"https://pay.example.test","pid":"1001","key":"test-only-key"}`, []string{"api_url", "pid", "key"}},
+		{"cyberpay", `{"api_url":"https://node.zoomcdn.net","pid":"1008","key":"test-only-cyber"}`, []string{"api_url", "pid", "key"}},
 		{"stripe", `{"secret_key":"test-only-stripe","webhook_secret":"test-only-webhook"}`, []string{"secret_key", "webhook_secret"}},
 		{"dujiaopay", `{"api_url":"https://pay.example.test","key_id":"test-id","secret":"test-only-key","webhook_secret":"test-only-webhook"}`, []string{"api_url", "key_id", "secret", "webhook_secret"}},
 		{"bepusdt", `{"api_url":"https://pay.example.test","api_token":"test-only-token"}`, []string{"api_url", "api_token"}},

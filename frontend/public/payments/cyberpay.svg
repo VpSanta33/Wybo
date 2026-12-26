@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <title>赛博支付</title>
+  <defs>
+    <linearGradient id="cyber-bg" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="12" fill="url(#cyber-bg)"/>
+  <path d="M26.5 11L15 26.5h8.2L21.5 37 33 21.5h-8.2L26.5 11Z" fill="#fff"/>
+</svg>

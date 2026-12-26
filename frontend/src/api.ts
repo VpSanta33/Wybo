@@ -646,7 +646,7 @@ export async function startPayment(
     (result.qr || /^https?:\/\//i.test(result.qr_image || ""))
   )
     return result;
-  if (gateway === "niuniupay" && result.type === "url" && result.pay_url) {
+  if (["niuniupay", "cyberpay"].includes(gateway) && result.type === "url" && result.pay_url) {
     try {
       const target = new URL(result.pay_url);
       if (target.protocol === "weixin:" && target.hostname === "dl" && target.pathname === "/business/" && !target.username && !target.password && !target.port && !target.hash && target.searchParams.get("ticket")) return result;

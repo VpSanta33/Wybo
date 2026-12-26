@@ -203,9 +203,10 @@ type Payment struct {
 // ============ 支付网关（配置） ============
 
 const (
-	GatewayEpay    = "epay"
-	GatewayNiuniu  = "niuniupay"
-	GatewayStripe  = "stripe"
+	GatewayEpay     = "epay"
+	GatewayNiuniu   = "niuniupay"
+	GatewayCyberpay = "cyberpay"
+	GatewayStripe   = "stripe"
 	GatewayAlipay  = "alipay"
 	GatewayWechat  = "wechat"
 	GatewayUsdt    = "usdt"

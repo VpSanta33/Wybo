@@ -56,10 +56,17 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 		req.Extra = map[string]string{}
 	}
 	req.Extra["sitename"] = s.shopName()
-	explicitNiuniuType := ""
+	explicitMultiType := ""
 	if code == model.GatewayNiuniu {
-		explicitNiuniuType = strings.TrimSpace(req.Extra["payment_type"])
-		resolvedType, err := pay.ResolveNiuniuPaymentType(cfg["type"], explicitNiuniuType)
+		explicitMultiType = strings.TrimSpace(req.Extra["payment_type"])
+		resolvedType, err := pay.ResolveNiuniuPaymentType(cfg["type"], explicitMultiType)
+		if err != nil {
+			return nil, err
+		}
+		req.Extra["payment_type"] = resolvedType
+	} else if code == model.GatewayCyberpay {
+		explicitMultiType = strings.TrimSpace(req.Extra["payment_type"])
+		resolvedType, err := pay.ResolveCyberpayPaymentType(cfg["type"], explicitMultiType)
 		if err != nil {
 			return nil, err
 		}
@@ -97,10 +104,10 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 						}
 					}
 				}
-				if code == model.GatewayNiuniu && explicitNiuniuType != "" {
-					if cachedType := niuniuAttemptPaymentType(&resp); cachedType != "" && cachedType != explicitNiuniuType {
+				if (code == model.GatewayNiuniu || code == model.GatewayCyberpay) && explicitMultiType != "" {
+					if cachedType := niuniuAttemptPaymentType(&resp); cachedType != "" && cachedType != explicitMultiType {
 						if !isNiuniuSubmitAttempt(attempt, &resp) {
-							return nil, &CheckoutMethodConflictError{Current: cachedType, Requested: explicitNiuniuType}
+							return nil, &CheckoutMethodConflictError{Current: cachedType, Requested: explicitMultiType}
 						}
 						// Re-sign submit.php locally with the newly chosen payment type.
 						// Never turn a submit.php checkout into a second upstream mapi.php order.
@@ -109,7 +116,15 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 							submitCfg[k] = v
 						}
 						submitCfg["mode"] = "submit"
-						fresh, e := pay.NewNiuniu(submitCfg).CreateOrder(ctx, req)
+						var (
+							fresh *pay.CreateResp
+							e     error
+						)
+						if code == model.GatewayCyberpay {
+							fresh, e = pay.NewCyberpay(submitCfg).CreateOrder(ctx, req)
+						} else {
+							fresh, e = pay.NewNiuniu(submitCfg).CreateOrder(ctx, req)
+						}
 						if e != nil {
 							return nil, e
 						}
@@ -126,7 +141,7 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 		return nil, errors.New("该渠道已有支付申请，请先在后台对账，避免重复下单")
 	}
 	attempt = model.CheckoutAttempt{OrderID: order.ID, OrderNo: order.OrderNo, Gateway: code, Status: "creating"}
-	if code == model.GatewayEpay || code == model.GatewayNiuniu {
+	if code == model.GatewayEpay || code == model.GatewayNiuniu || code == model.GatewayCyberpay {
 		attempt.ProviderID = "merchant:" + order.OrderNo
 	}
 	if b, err := strconv.ParseInt(cfg["fee_bps"], 10, 64); err == nil {
@@ -149,7 +164,7 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 	}
 	raw, _ := json.Marshal(resp)
 	provider := resp.ProviderID
-	if (code == model.GatewayEpay || code == model.GatewayNiuniu) && provider == "" {
+	if (code == model.GatewayEpay || code == model.GatewayNiuniu || code == model.GatewayCyberpay) && provider == "" {
 		provider = "merchant:" + order.OrderNo
 	}
 	err = s.db.Model(&attempt).Updates(map[string]interface{}{"status": "created", "provider_id": provider, "result": string(raw)}).Error
@@ -223,7 +238,7 @@ func (s *Service) CheckCustomerPayment(ctx context.Context, orderNo, contact str
 	now := time.Now()
 	var attempts []model.CheckoutAttempt
 	if err := s.db.Where("order_id = ? AND gateway IN ? AND provider_id <> '' AND status IN ? AND created_at >= ? AND (last_checked_at IS NULL OR last_checked_at < ?)", order.ID,
-		[]string{model.GatewayNiuniu, model.GatewayEpay, model.GatewayStripe, model.GatewayDujiao},
+		[]string{model.GatewayCyberpay, model.GatewayNiuniu, model.GatewayEpay, model.GatewayStripe, model.GatewayDujiao},
 		[]string{"created", "unknown", "unpaid", "error"}, now.Add(-30*time.Minute), now.Add(-30*time.Second)).Order("id DESC").Limit(4).Find(&attempts).Error; err != nil {
 		return false, err
 	}
@@ -307,7 +322,7 @@ func (s *Service) RequestRefund(ctx context.Context, no, mode, reason, reference
 	if !confirm || len(strings.TrimSpace(reason)) < 2 || len(reason) > 500 {
 		return nil, errors.New("请填写退款原因并确认全额退款")
 	}
-	if mode != "stripe" && mode != "epay" && mode != model.GatewayNiuniu && mode != "manual" {
+	if mode != "stripe" && mode != "epay" && mode != model.GatewayNiuniu && mode != model.GatewayCyberpay && mode != "manual" {
 		return nil, errors.New("退款方式无效")
 	}
 	if mode == "manual" && (len(strings.TrimSpace(reference)) < 4 || len(reference) > 200) {
@@ -351,13 +366,16 @@ func (s *Service) RequestRefund(ctx context.Context, no, mode, reason, reference
 		if mode == model.GatewayNiuniu && o.PayMethod != model.GatewayNiuniu {
 			return errors.New("仅牛牛支付订单可使用此渠道原路退款")
 		}
+		if mode == model.GatewayCyberpay && o.PayMethod != model.GatewayCyberpay {
+			return errors.New("仅赛博支付订单可使用此渠道原路退款")
+		}
 		var sold int64
 		tx.Model(&model.Card{}).Where("order_id = ? AND status = ?", o.ID, model.CardSold).Count(&sold)
 		if sold > 0 {
 			return errors.New("卡密已发放，不能自动退款")
 		}
 		if tx.Where("order_id = ?", o.ID).First(&result).Error == nil {
-			if (mode == "epay" || mode == model.GatewayNiuniu) && result.Mode == mode {
+			if (mode == "epay" || mode == model.GatewayNiuniu || mode == model.GatewayCyberpay) && result.Mode == mode {
 				return errors.New("渠道退款已提交，结果未确认时请到渠道核实，核实成功后登记凭证；禁止重复申请")
 			}
 			if result.Status == "processing" && time.Since(result.UpdatedAt) < time.Minute {
@@ -428,6 +446,21 @@ func (s *Service) RequestRefund(ctx context.Context, no, mode, reason, reference
 		}
 		if e == nil && status == "succeeded" {
 			message = "牛牛支付已确认原路全额退款"
+		}
+	}
+	if mode == model.GatewayCyberpay {
+		g, e := s.CallbackGateway(model.GatewayCyberpay)
+		cfg := map[string]string{}
+		if e == nil {
+			e = json.Unmarshal([]byte(g.Config), &cfg)
+		}
+		status, message = "unknown", "退款结果未确认，请到赛博支付商户后台核实；不要重复退款。核实成功后登记凭证。"
+		ref = payment.PayOrderNo
+		if e == nil {
+			status, e = pay.NewCyberpay(cfg).Refund(ctx, no, strings.TrimPrefix(payment.PayOrderNo, "cyberpay:"), result.AmountCents)
+		}
+		if e == nil && status == "succeeded" {
+			message = "赛博支付已确认原路全额退款"
 		}
 	}
 	if ref == "" {

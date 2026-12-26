@@ -13,10 +13,13 @@ import QRCode from "qrcode";
 import { useAccess } from "./access";
 import { Modal, PaymentLogo } from "../components";
 import {
+  cyberpayTypeLabels,
+  cyberpayTypeOptions,
   defaultPaymentName,
   gatewayValues,
   niuniuTypeLabels,
   niuniuTypeOptions,
+  parseCyberpayTypes,
   parseNiuniuTypes,
   paymentMethodLogoCode,
 } from "../payments";
@@ -147,6 +150,21 @@ const specs: Record<string, GatewaySpec> = {
       { key: "max_amount", label: "单笔最高金额（元）", placeholder: "500", hint: "例如牛牛支付单笔不能超过 500 元，填写 500。" },
     ],
   },
+  cyberpay: {
+    title: "赛博支付",
+    description: "彩虹易支付 V1 接口 · 支付宝、微信支付（5% 手续费）",
+    docs: "https://node.zoomcdn.net/doc/index.html",
+    fields: [
+      { key: "api_url", label: "网关地址", placeholder: "https://node.zoomcdn.net", hint: "赛博支付网关基础地址，可粘贴 submit.php 或 mapi.php 完整地址。" },
+      { key: "pid", label: "商户 ID（PID）" },
+      { key: "key", label: "商户密钥", secret: true },
+      { key: "type", label: "支付类型", multi: true, hint: "默认勾选支付宝和微信支付，前台将分别展示「支付宝」「微信支付」并按 5% 估算手续费。", options: [...cyberpayTypeOptions] },
+      { key: "mode", label: "下单模式", options: [ { value: "submit", label: "页面跳转（submit.php，推荐）" }, { value: "mapi", label: "API 下单（mapi.php）" } ] },
+      { key: "submit_method", label: "页面跳转方式", options: [ { value: "post", label: "POST 表单（推荐）" }, { value: "get", label: "GET 链接（兼容模式）" } ] },
+      { key: "limit_enabled", label: "单笔限额", hint: "开启后，订单金额超过限额时前台不能选择该支付方式，并提示顾客联系客服下单。", options: [ { value: "false", label: "不限制" }, { value: "true", label: "启用单笔限额" } ] },
+      { key: "max_amount", label: "单笔最高金额（元）", placeholder: "500", hint: "留空或关闭单笔限额表示不限制。" },
+    ],
+  },
   dujiaopay: {
     title: "DujiaoPay",
     description: "托管收银台 · 加密货币支付",
@@ -228,7 +246,8 @@ export function Payments({ notify }: { notify: (m: string) => void }) {
                 <div className="a-payment-meta">
                   <span>对外名称</span>
                   <strong>
-                    {code === "niuniupay" && parseNiuniuTypes(values.type).length > 1
+                    {(code === "niuniupay" && parseNiuniuTypes(values.type).length > 1) ||
+                    (code === "cyberpay" && parseCyberpayTypes(values.type).length > 1)
                       ? defaultPaymentName(code, values)
                       : values.display_name || defaultPaymentName(code, values)}
                   </strong>
@@ -307,6 +326,7 @@ function GatewayEditor({
   const spec = specs[gateway.code];
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...(gateway.code === "niuniupay" ? { api_url: "https://niuniuapi.qihongmy.cn", max_amount: "500" } : {}),
+    ...(gateway.code === "cyberpay" ? { api_url: "https://node.zoomcdn.net", type: "alipay,wxpay" } : {}),
     ...gatewayValues(gateway.config),
   }));
   const [enabled, setEnabled] = useState(gateway.enabled);
@@ -320,16 +340,24 @@ function GatewayEditor({
       ? ["card"]
       : values.payment_methods.split(",").map((v) => v.trim()),
   );
-  const [niuniuTypes, setNiuniuTypes] = useState<string[]>(() =>
-    parseNiuniuTypes(values.type),
+  const isMultiTypeGateway =
+    gateway.code === "niuniupay" || gateway.code === "cyberpay";
+  const multiTypeOptions =
+    gateway.code === "cyberpay" ? cyberpayTypeOptions : niuniuTypeOptions;
+  const multiTypeLabels =
+    gateway.code === "cyberpay" ? cyberpayTypeLabels : niuniuTypeLabels;
+  const [multiTypes, setMultiTypes] = useState<string[]>(() =>
+    gateway.code === "cyberpay"
+      ? parseCyberpayTypes(values.type)
+      : parseNiuniuTypes(values.type),
   );
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
-  const multiNiuniu = gateway.code === "niuniupay" && niuniuTypes.length > 1;
+  const isMultiSelected = isMultiTypeGateway && multiTypes.length > 1;
   const defaultName = defaultPaymentName(gateway.code, {
     ...values,
-    ...(gateway.code === "niuniupay" ? { type: niuniuTypes.join(",") } : {}),
+    ...(isMultiTypeGateway ? { type: multiTypes.join(",") } : {}),
     ...(gateway.code === "stripe"
       ? {
           payment_methods:
@@ -373,8 +401,8 @@ function GatewayEditor({
       setError("请至少选择一种 Stripe 支付方式");
       return;
     }
-    if (gateway.code === "niuniupay" && !niuniuTypes.length) {
-      setError("请至少选择一种牛牛支付方式");
+    if (isMultiTypeGateway && !multiTypes.length) {
+      setError(`请至少选择一种${spec.title}方式`);
       return;
     }
     setBusy(true);
@@ -386,9 +414,7 @@ function GatewayEditor({
           enabled,
           config: JSON.stringify({
             ...values,
-            ...(gateway.code === "niuniupay"
-              ? { type: niuniuTypes.join(",") }
-              : {}),
+            ...(isMultiTypeGateway ? { type: multiTypes.join(",") } : {}),
             ...(gateway.code === "stripe"
               ? {
                   payment_methods:
@@ -441,10 +467,10 @@ function GatewayEditor({
               }
             />
           </Field>
-          {multiNiuniu ? (
+          {isMultiSelected ? (
             <div className="a-branding-preview a-branding-multi" aria-label="前台效果预览">
               <div className="a-branding-multi-list">
-                {niuniuTypes.map((kind) => (
+                {multiTypes.map((kind) => (
                   <span className="a-branding-multi-item" key={kind}>
                     <ProviderLogo
                       code={paymentMethodLogoCode({
@@ -452,7 +478,7 @@ function GatewayEditor({
                         payment_type: kind,
                       })}
                     />
-                    <strong>{niuniuTypeLabels[kind] || kind}</strong>
+                    <strong>{multiTypeLabels[kind] || kind}</strong>
                   </span>
                 ))}
               </div>
@@ -462,10 +488,10 @@ function GatewayEditor({
             <div className="a-branding-preview" aria-label="前台效果预览">
               <ProviderLogo
                 code={
-                  gateway.code === "niuniupay"
+                  isMultiTypeGateway
                     ? paymentMethodLogoCode({
                         code: gateway.code,
-                        payment_type: niuniuTypes[0],
+                        payment_type: multiTypes[0],
                       })
                     : gateway.code
                 }
@@ -532,7 +558,7 @@ function GatewayEditor({
           .filter(
             (f) =>
               !(
-                ["epay", "niuniupay"].includes(gateway.code) &&
+                ["epay", "niuniupay", "cyberpay"].includes(gateway.code) &&
                 values.mode === "mapi" &&
                 ["submit_method", "sitename"].includes(f.key)
               ) &&
@@ -551,13 +577,13 @@ function GatewayEditor({
                     <label className="a-check" key={o.value}>
                       <input
                         type="checkbox"
-                        checked={niuniuTypes.includes(o.value)}
+                        checked={multiTypes.includes(o.value)}
                         onChange={(e) =>
-                          setNiuniuTypes((current) => {
+                          setMultiTypes((current) => {
                             const next = e.target.checked
                               ? [...current, o.value]
                               : current.filter((v) => v !== o.value);
-                            return niuniuTypeOptions
+                            return multiTypeOptions
                               .map((opt) => opt.value)
                               .filter((v) => next.includes(v));
                           })

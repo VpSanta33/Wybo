@@ -80,6 +80,38 @@ func (s *Service) CustomerGateways() ([]PublicGateway, error) {
 				out = append(out, item)
 			}
 			continue
+		case model.GatewayCyberpay:
+			types, err := pay.CyberpayPaymentTypes(cfg["type"])
+			if err != nil {
+				continue
+			}
+			limit := gatewayLimitCents(cfg)
+			for _, kind := range types {
+				feeBps := pay.CyberpayCashierFeeBps(kind)
+				desc := "通过在线收银台完成付款"
+				if feeBps > 0 {
+					desc = "支付收银台另收手续费"
+				}
+				item := PublicGateway{
+					Code:           g.Code,
+					Name:           g.Name,
+					PaymentType:    kind,
+					Label:          pay.CyberpayTypeLabel(kind),
+					Description:    desc,
+					CashierFeeBps:  feeBps,
+					MaxAmountCents: limit,
+				}
+				if len(types) == 1 {
+					if name := strings.TrimSpace(cfg["display_name"]); validGatewayDisplayName(name) && name != "" {
+						item.Label = name
+					}
+					if validGatewayLogo(cfg["logo_url"]) {
+						item.LogoURL = cfg["logo_url"]
+					}
+				}
+				out = append(out, item)
+			}
+			continue
 		case model.GatewayStripe:
 			methods, err := pay.StripePaymentMethods(cfg["payment_methods"])
 			if err != nil {

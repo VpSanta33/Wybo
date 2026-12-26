@@ -47,6 +47,7 @@ func (s *Service) EnsureDefaultGateways() error {
 	seeds := []struct{ code, name string }{
 		{model.GatewayEpay, "易支付"},
 		{model.GatewayNiuniu, "牛牛支付"},
+		{model.GatewayCyberpay, "赛博支付"},
 		{model.GatewayStripe, "Stripe"},
 		{model.GatewayDujiao, "DujiaoPay"},
 		{model.GatewayBepusdt, "BEpusdt"},

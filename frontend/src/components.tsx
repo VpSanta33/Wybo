@@ -70,7 +70,7 @@ export function CashierFeeNotice({ estimate, beforeDiscount = false }: {
         {" + "}<span>手续费 ¥{money(estimate.feeCents)}</span>
         {" = "}<strong>预计支付 ¥{money(estimate.totalCents)}</strong>
       </div>
-      <small>牛牛支付手续费按 {estimate.rateBps / 100}% 估算，实际金额以收银台为准。</small>
+      <small>收银台手续费按 {estimate.rateBps / 100}% 估算，实际金额以收银台为准。</small>
     </div>
   );
 }
@@ -369,7 +369,7 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
     let cashier: Window | null = null;
     try {
       rememberPayment(order, paymentChoiceKey(selected));
-      if (["niuniupay", "epay"].includes(selected.code)) cashier = openCashierWindow(order.order_no);
+      if (["niuniupay", "cyberpay", "epay"].includes(selected.code)) cashier = openCashierWindow(order.order_no);
       const result = await startPayment(
         order.order_no,
         selected.code,
@@ -493,7 +493,7 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
               ? "请联系客服下单"
               : paymentQR
               ? "重新显示付款码"
-              : ["niuniupay", "epay"].includes(selected.code)
+              : ["niuniupay", "cyberpay", "epay"].includes(selected.code)
                 ? hasCashierWindow(order.order_no) ? "重新打开付款窗口" : "打开收银台（新窗口）"
                 : "前往安全收银台"
             : "暂无可用支付方式"}
