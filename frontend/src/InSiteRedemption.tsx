@@ -150,11 +150,13 @@ const STAGE_LABELS: Record<string, string> = {
   awaiting_card: "正在分配支付通道",
   funding_pending: "正在准备充值资金",
   dispatching: "正在连接目标账号执行充值",
+  processing: "正在自动处理充值任务",
   running: "正在完成会员开通",
   plus_paid: "付款已完成，正在确认会员权益",
   native_captcha: "需要您完成 3DS 安全验证",
   syncing: "正在同步最新进度",
   completed: "充值已完成",
+  done: "充值已完成",
 };
 
 const RENEWAL_LABELS: Record<string, string> = {
@@ -1557,7 +1559,11 @@ function RedemptionModal({
                       <span className="insite-tl-dot" />
                       <div>
                         <strong>
-                          {STAGE_LABELS[ev.stage] || ev.stage || ev.status}
+                          {STAGE_LABELS[ev.stage] ||
+                            STAGE_LABELS[ev.status] ||
+                            ev.stage ||
+                            ev.status ||
+                            "处理进度"}
                         </strong>
                         {ev.message && <p>{ev.message}</p>}
                         {ev.created_at && (

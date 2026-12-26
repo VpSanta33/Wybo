@@ -1136,3 +1136,139 @@ func TestSelfHostedCDKTolerantStringIDsAndFlexibleFields(t *testing.T) {
 		t.Fatalf("expected updated RemoteOrderID=8888888888888888, got %d", rec.RemoteOrderID)
 	}
 }
+
+func TestDirectRedeemEmptyMessagesAndPublicEventsDoNotShowFalseError(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		resultCalls int
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/cdk/preview":
+			http.SetCookie(w, &http.Cookie{Name: "cdk_session", Value: "sess_go_1", Path: "/", HttpOnly: true})
+			_, _ = w.Write([]byte(`{
+				"redemption_token": "rtok_go_1",
+				"expires_in": 900,
+				"product": "gpt",
+				"plan": "go",
+				"plan_flow": "direct",
+				"error": false
+			}`))
+		case "/api/v1/cdk/preflight":
+			_, _ = w.Write([]byte(`{
+				"preflight_token": "pftok_go_1",
+				"eligible": true,
+				"account_email": "yu12345@gmail.com",
+				"current_plan": "free",
+				"error": {}
+			}`))
+		case "/api/v1/cdk/redeem":
+			// Real cdk.popopu.cc returns no "message" field on success.
+			_, _ = w.Write([]byte(`{
+				"order": {
+					"order_id": 1703825,
+					"status": "awaiting_card",
+					"stage": "cdk_accepted"
+				}
+			}`))
+		case "/api/v1/cdk/result":
+			mu.Lock()
+			resultCalls++
+			call := resultCalls
+			mu.Unlock()
+			if call == 1 {
+				// Real cdk.popopu.cc events use public_message / public_code instead of message / stage.
+				_, _ = w.Write([]byte(`{
+					"order": {
+						"order_id": 1703825,
+						"status": "running",
+						"stage": "dispatching",
+						"account_email": "yu12345@gmail.com"
+					},
+					"events": [
+						{"public_code": "cdk_accepted", "public_message": "卡密已核验并入队", "created_at": "2026-12-26T05:52:30Z"},
+						{"public_code": "", "public_message": "", "created_at": "2026-12-26T05:52:31Z"},
+						{"public_code": "dispatching", "public_message": "正在开通 ChatGPT Go", "created_at": "2026-12-26T05:52:35Z"}
+					]
+				}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{
+				"order": {
+					"order_id": 1703825,
+					"status": "completed",
+					"stage": "done",
+					"cdk_status": "unknown",
+					"account_email": "yu12345@gmail.com"
+				},
+				"events": [
+					{"public_code": "done", "public_message": "会员已成功开通", "created_at": "2026-12-26T05:53:05Z"}
+				]
+			}`))
+		case "/api/v1/lookup/cdk":
+			_, _ = w.Write([]byte(`{
+				"cdk_code": "CDK-GO-1703825",
+				"status": "unknown",
+				"used": false,
+				"can_resubmit": false
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	})
+	ctx := context.Background()
+
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Go 一个月(菲区)", "gpt", "CDK-GO-1703825", 0)
+	if _, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID); err != nil {
+		t.Fatalf("preview with error:false failed: %v", err)
+	}
+	pf, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok_go"}`)
+	if err != nil {
+		t.Fatalf("preflight with error:{} failed: %v", err)
+	}
+
+	// Submit with empty upstream message must show clean queued copy, NEVER error fallback.
+	sub, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, pf.PreflightToken, "")
+	if err != nil {
+		t.Fatalf("submit failed: %v", err)
+	}
+	if strings.Contains(sub.LastMessage, "未通过") || sub.LastMessage != "已受理充值任务，正在排队处理" {
+		t.Fatalf("unexpected submit last_message: %q", sub.LastMessage)
+	}
+
+	// In-progress poll must parse public_message/public_code and drop empty events without generating false errors.
+	st1, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("sync 1 failed: %v", err)
+	}
+	if len(st1.Events) != 2 {
+		t.Fatalf("expected 2 non-empty events, got %d: %+v", len(st1.Events), st1.Events)
+	}
+	if st1.Events[0].Stage != "cdk_accepted" || st1.Events[0].Message != "卡密已核验并入队" {
+		t.Fatalf("unexpected event 0: %+v", st1.Events[0])
+	}
+	if st1.LastMessage != "正在开通 ChatGPT Go" || strings.Contains(st1.LastMessage, "未通过") {
+		t.Fatalf("unexpected in-progress last_message: %q", st1.LastMessage)
+	}
+
+	// Completed poll must preserve succeeded state, normalize unknown cdk_status to used, and show clean success message.
+	st2, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("sync 2 failed: %v", err)
+	}
+	if !st2.Succeeded || st2.CDKStatus != "used" || st2.CanResubmit {
+		t.Fatalf("unexpected completed state: %+v", st2)
+	}
+	if st2.LastMessage != "会员已成功开通" || strings.Contains(st2.LastMessage, "未通过") {
+		t.Fatalf("unexpected completed last_message: %q", st2.LastMessage)
+	}
+}

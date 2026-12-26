@@ -644,10 +644,7 @@ func mergeBillingCheck(out *RedeemPreflightResult, bc *cdkBillingCheckResp) {
 }
 
 func sanitizeOptionalText(raw string) string {
-	if strings.TrimSpace(raw) == "" {
-		return ""
-	}
-	return sanitizeUpstreamMessage("", raw, 200)
+	return sanitizeOptionalUpstreamText(raw)
 }
 
 func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPreflightResult {
@@ -691,14 +688,8 @@ func formatPreflightResult(productType string, pf *cdkPreflightResp) *RedeemPref
 
 	exp := firstParsedTime(pf.PreflightExpiresAtRaw, pf.PreflightExpiresCamel, pf.ExpiresAtRaw)
 	warnings := parseCDKWarnings(pf.TopWarningsRaw, pf.WarningsRaw)
-	msg := ""
-	if rawMsg := firstNonEmpty(string(pf.Message), string(pf.Summary)); rawMsg != "" {
-		msg = sanitizeUpstreamMessage("", rawMsg, 200)
-	}
-	recoveryMsg := ""
-	if pf.RecoveryMessage != "" {
-		recoveryMsg = sanitizeUpstreamMessage("", string(pf.RecoveryMessage), 200)
-	}
+	msg := sanitizeOptionalText(firstNonEmpty(string(pf.Message), string(pf.Summary)))
+	recoveryMsg := sanitizeOptionalText(string(pf.RecoveryMessage))
 
 	out := &RedeemPreflightResult{
 		PreflightToken:               token,
@@ -973,7 +964,7 @@ func (s *Service) RedeemRecoverSubscription(ctx context.Context, orderNo, contac
 	}
 	out := &RedeemRecoverResult{
 		Status:  string(resp.Status),
-		Message: sanitizeUpstreamMessage("", string(resp.Message), 200),
+		Message: sanitizeOptionalText(string(resp.Message)),
 	}
 	if resp.Preflight != nil {
 		out.Preflight = formatPreflightResult(rec.ProductType, resp.Preflight)
@@ -1140,7 +1131,7 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 		"stage":           stage,
 		"can_resubmit":    false,
 		"last_error_code": "",
-		"last_message":    firstNonEmpty(sanitizeUpstreamMessage("", string(resp.Message), 200), "已受理充值任务，正在排队处理"),
+		"last_message":    firstNonEmpty(sanitizeOptionalText(string(resp.Message)), "已受理充值任务，正在排队处理"),
 		"last_synced_at":  now,
 	}
 	if sealed := s.sealUpstreamCookie(resp.SessionCookie); sealed != "" {
@@ -1264,13 +1255,23 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 		if res.RedemptionToken != "" && rec.RedemptionToken == "" {
 			updates["redemption_token"] = string(res.RedemptionToken)
 		}
+		latestEventMsg := ""
 		if len(res.Events) > 0 {
 			safeEvents := make([]cdkOrderEvent, 0, len(res.Events))
 			for _, ev := range res.Events {
+				cleanMsg := sanitizeOptionalText(firstNonEmpty(string(ev.PublicMessage), string(ev.Message), string(ev.Detail)))
+				stageVal := firstNonEmpty(string(ev.Stage), string(ev.PublicCode))
+				statusVal := strings.TrimSpace(string(ev.Status))
+				if stageVal == "" && statusVal == "" && cleanMsg == "" {
+					continue
+				}
+				if cleanMsg != "" {
+					latestEventMsg = cleanMsg
+				}
 				safeEvents = append(safeEvents, cdkOrderEvent{
-					Stage:     ev.Stage,
-					Status:    ev.Status,
-					Message:   flexString(sanitizeUpstreamMessage("", string(ev.Message), 200)),
+					Stage:     flexString(stageVal),
+					Status:    flexString(statusVal),
+					Message:   flexString(cleanMsg),
 					CreatedAt: ev.CreatedAt,
 				})
 			}
@@ -1279,16 +1280,17 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 			}
 		}
 		if o := res.Order; o != nil {
+			orderStatus := strings.ToLower(strings.TrimSpace(string(o.Status)))
 			if o.OrderID > 0 {
 				updates["remote_order_id"] = int64(o.OrderID)
 			}
-			if o.Status != "" {
-				updates["status"] = strings.ToLower(strings.TrimSpace(string(o.Status)))
+			if orderStatus != "" {
+				updates["status"] = orderStatus
 			}
 			if o.Stage != "" {
 				updates["stage"] = strings.TrimSpace(string(o.Stage))
 			}
-			if o.CDKStatus != "" {
+			if o.CDKStatus != "" && !strings.EqualFold(string(o.CDKStatus), "unknown") {
 				updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(o.CDKStatus)))
 			}
 			if o.CanResubmit != nil {
@@ -1306,8 +1308,27 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 			if o.ErrorCode != "" {
 				updates["last_error_code"] = string(o.ErrorCode)
 			}
-			if msg := firstNonEmpty(string(o.UserMessage), string(o.FailureMessage), string(o.ErrorMessage), string(o.Message)); msg != "" {
-				updates["last_message"] = sanitizeUpstreamMessage(string(o.ErrorCode), msg, 200)
+			msg := firstNonEmpty(string(o.UserMessage), string(o.FailureMessage), string(o.ErrorMessage), string(o.Message))
+			switch {
+			case isRedemptionSucceeded(orderStatus):
+				updates["last_error_code"] = ""
+				updates["can_resubmit"] = false
+				if _, hasCDK := updates["cdk_status"]; !hasCDK {
+					updates["cdk_status"] = "used"
+				}
+				updates["last_message"] = firstNonEmpty(sanitizeOptionalText(msg), latestEventMsg, "会员充值已完成")
+			case isRedemptionFailed(orderStatus):
+				if msg != "" || o.ErrorCode != "" {
+					updates["last_message"] = sanitizeUpstreamMessage(string(o.ErrorCode), msg, 400)
+				} else if latestEventMsg != "" {
+					updates["last_message"] = latestEventMsg
+				}
+			default:
+				if clean := firstNonEmpty(sanitizeOptionalText(msg), latestEventMsg); clean != "" {
+					updates["last_message"] = clean
+				} else if strings.Contains(rec.LastMessage, "兑换请求未通过") {
+					updates["last_message"] = "充值任务正在处理中，请稍候"
+				}
 			}
 			if o.CaptchaKind != "" {
 				updates["captcha_kind"] = string(o.CaptchaKind)
@@ -1320,7 +1341,7 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 			}
 			if completedAt := parseFlexibleTime(o.CompletedAtRaw); completedAt != nil {
 				updates["completed_at"] = completedAt
-			} else if isRedemptionSucceeded(string(o.Status)) && rec.CompletedAt == nil {
+			} else if isRedemptionSucceeded(orderStatus) && rec.CompletedAt == nil {
 				updates["completed_at"] = now
 			}
 			if plan := firstNonEmpty(string(o.PlanKey), string(o.Plan)); plan != "" {
@@ -1335,17 +1356,26 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 		}
 	}
 	if lookup != nil {
-		if lookup.Status != "" {
-			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(lookup.Status)))
+		orderAlreadySucceeded := false
+		if st, ok := updates["status"].(string); ok && isRedemptionSucceeded(st) {
+			orderAlreadySucceeded = true
+		} else if isRedemptionSucceeded(rec.Status) {
+			orderAlreadySucceeded = true
 		}
-		updates["can_resubmit"] = bool(lookup.CanResubmit)
+		lookupStatus := strings.ToLower(strings.TrimSpace(string(lookup.Status)))
+		if lookupStatus != "" && !(orderAlreadySucceeded && lookupStatus == "unknown") {
+			updates["cdk_status"] = lookupStatus
+		}
+		if !orderAlreadySucceeded {
+			updates["can_resubmit"] = bool(lookup.CanResubmit)
+		}
 		if lookup.AccountEmail != "" {
 			updates["account_email_masked"] = maskEmail(string(lookup.AccountEmail))
 		}
 		if lookup.Plan != "" && rec.PlanKey == "" {
 			updates["plan_key"] = string(lookup.Plan)
 		}
-		if bool(lookup.Used) || strings.EqualFold(string(lookup.Status), "used") || strings.EqualFold(string(lookup.Status), "consumed") {
+		if bool(lookup.Used) || lookupStatus == "used" || lookupStatus == "consumed" {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "completed"
 			}
@@ -1357,19 +1387,19 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 					updates["completed_at"] = now
 				}
 			}
-		} else if strings.EqualFold(string(lookup.Status), "processing") || strings.EqualFold(string(lookup.Status), "reserved") {
+		} else if lookupStatus == "processing" || lookupStatus == "reserved" {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "processing"
 			}
 			updates["can_resubmit"] = false
-		} else if lookup.Found && strings.EqualFold(string(lookup.Status), "failed") {
+		} else if lookup.Found && lookupStatus == "failed" {
 			if _, hasStatus := updates["status"]; !hasStatus {
 				updates["status"] = "failed"
 			}
 		}
-		if lookup.Message != "" {
+		if cleanLookupMsg := sanitizeOptionalText(string(lookup.Message)); cleanLookupMsg != "" {
 			if _, hasMsg := updates["last_message"]; !hasMsg {
-				updates["last_message"] = sanitizeUpstreamMessage("", string(lookup.Message), 200)
+				updates["last_message"] = cleanLookupMsg
 			}
 		}
 	}
@@ -1456,7 +1486,7 @@ func (s *Service) RedeemCaptchaComplete(ctx context.Context, orderNo, contact st
 	} else if bool(resp.Exhausted) {
 		updates["captcha_state"] = "exhausted"
 	}
-	safeMsg := sanitizeUpstreamMessage("", string(resp.UserMessage), 200)
+	safeMsg := sanitizeOptionalText(string(resp.UserMessage))
 	if safeMsg != "" {
 		updates["last_message"] = safeMsg
 	}

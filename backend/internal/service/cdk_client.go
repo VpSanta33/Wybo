@@ -172,6 +172,33 @@ var (
 	longSecretPattern = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+)`)
 )
 
+// sanitizeOptionalUpstreamText strips URLs, secrets, and upstream domain names from
+// non-error informational text. Unlike sanitizeUpstreamMessage, it returns "" when raw is empty.
+func sanitizeOptionalUpstreamText(raw string) string {
+	msg := strings.TrimSpace(raw)
+	if msg == "" {
+		return ""
+	}
+	msg = urlPattern.ReplaceAllString(msg, "")
+	msg = longSecretPattern.ReplaceAllString(msg, "[已脱敏]")
+	replacer := strings.NewReplacer(
+		"zovocard.com", "代充服务",
+		"zovocard", "代充服务",
+		"popopu.cc", "代充服务",
+		"\r", " ",
+		"\n", " ",
+	)
+	msg = strings.TrimSpace(replacer.Replace(msg))
+	if msg == "" {
+		return ""
+	}
+	runes := []rune(msg)
+	if len(runes) > 180 {
+		msg = string(runes[:180]) + "…"
+	}
+	return msg
+}
+
 func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 	code := strings.ToUpper(strings.TrimSpace(errorCode))
 	switch code {
@@ -226,37 +253,19 @@ func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 		return "本次 3DS 安全验证已超时，请等待任务刷新状态，切勿继续提交验证弹窗"
 	}
 
-	msg := strings.TrimSpace(raw)
-	if msg == "" {
-		if status == http.StatusTooManyRequests {
-			return "操作过于频繁，请稍等几秒再试"
-		}
-		if status == http.StatusNotFound {
-			return "代充服务接口返回 404，请联系店主核对代充地址配置"
-		}
-		if status >= 500 {
-			return "代充服务暂时繁忙，请稍后重试"
-		}
-		return "兑换请求未通过，请核对卡密与账号信息后重试"
+	if msg := sanitizeOptionalUpstreamText(raw); msg != "" {
+		return msg
 	}
-	msg = urlPattern.ReplaceAllString(msg, "")
-	msg = longSecretPattern.ReplaceAllString(msg, "[已脱敏]")
-	replacer := strings.NewReplacer(
-		"zovocard.com", "代充服务",
-		"zovocard", "代充服务",
-		"popopu.cc", "代充服务",
-		"\r", " ",
-		"\n", " ",
-	)
-	msg = strings.TrimSpace(replacer.Replace(msg))
-	if msg == "" {
-		return "兑换请求未通过，请稍后重试或联系店主"
+	if status == http.StatusTooManyRequests {
+		return "操作过于频繁，请稍等几秒再试"
 	}
-	runes := []rune(msg)
-	if len(runes) > 180 {
-		msg = string(runes[:180]) + "…"
+	if status == http.StatusNotFound {
+		return "代充服务接口返回 404，请联系店主核对代充地址配置"
 	}
-	return msg
+	if status >= 500 {
+		return "代充服务暂时繁忙，请稍后重试"
+	}
+	return "兑换请求未通过，请核对卡密与账号信息后重试"
 }
 
 type cdkClient struct {
@@ -434,15 +443,17 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 	hasErrorField := false
 
 	// Support both flat string `"error": "..."` and nested `"error": {"code":"...","message":"..."}` (cdk.popopu.cc).
+	// Ignore benign falsy/empty values like `"error": false`, `"error": 0`, `"error": []`, or `"error": {}`.
 	errRawTrim := strings.TrimSpace(string(env.ErrorRaw))
-	if errRawTrim != "" && errRawTrim != "null" && errRawTrim != `""` {
-		hasErrorField = true
+	if errRawTrim != "" && errRawTrim != "null" && errRawTrim != `""` && errRawTrim != "false" && errRawTrim != "0" && errRawTrim != "[]" && errRawTrim != "{}" {
 		if strings.HasPrefix(errRawTrim, `"`) {
 			var s string
 			if json.Unmarshal(env.ErrorRaw, &s) == nil && strings.TrimSpace(s) != "" {
+				hasErrorField = true
 				rawErrMsg = firstNonEmpty(rawErrMsg, s)
 			}
 		} else if strings.HasPrefix(errRawTrim, "{") {
+			hasErrorField = true
 			var errObj struct {
 				Code           flexString      `json:"code"`
 				Message        flexString      `json:"message"`
@@ -461,6 +472,8 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 					accountSummary = errObj.AccountSummary
 				}
 			}
+		} else if errRawTrim == "true" {
+			hasErrorField = true
 		}
 	}
 
@@ -486,6 +499,11 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 		if strings.EqualFold(effectiveCode, "upstream_error") && reasonCode != "" {
 			effectiveCode = reasonCode
 		}
+		cleanPath := path
+		if idx := strings.IndexByte(cleanPath, '?'); idx >= 0 {
+			cleanPath = cleanPath[:idx]
+		}
+		log.Printf("[cdk] upstream error method=%s path=%s status=%d code=%s reason=%s", method, cleanPath, resp.StatusCode, effectiveCode, reasonCode)
 		return raw, nil, &env, nextCookie, resp.StatusCode, &CDKAPIError{
 			HTTPStatus:     resp.StatusCode,
 			Code:           codeNum,
@@ -987,7 +1005,7 @@ func parseCDKWarnings(raws ...json.RawMessage) []string {
 		for _, item := range arr {
 			var str string
 			if json.Unmarshal(item, &str) == nil {
-				add(sanitizeUpstreamMessage("", str, 200))
+				add(sanitizeOptionalUpstreamText(str))
 				continue
 			}
 			var obj struct {
@@ -1001,8 +1019,12 @@ func parseCDKWarnings(raws ...json.RawMessage) []string {
 					add(fmt.Sprintf("Session JSON 缺少建议字段（%s），建议重新完整复制 chatgpt.com/api/auth/session 页面的全部内容，否则可能影响付款成功率", strings.Join(obj.Missing, "、")))
 					continue
 				}
-				msg := firstNonEmpty(obj.Message, obj.MessageEN, obj.Code)
-				add(sanitizeUpstreamMessage(obj.Code, msg, 200))
+				msg := firstNonEmpty(obj.Message, obj.MessageEN)
+				if msg != "" {
+					add(sanitizeOptionalUpstreamText(msg))
+				} else if obj.Code != "" {
+					add(sanitizeUpstreamMessage(obj.Code, "", 200))
+				}
 			}
 		}
 	}
@@ -1202,10 +1224,13 @@ func (c *cdkClient) Redeem(ctx context.Context, deviceID, cookie, redemptionToke
 }
 
 type cdkOrderEvent struct {
-	Stage     flexString `json:"stage"`
-	Status    flexString `json:"status"`
-	Message   flexString `json:"message"`
-	CreatedAt flexString `json:"created_at"`
+	Stage         flexString `json:"stage"`
+	Status        flexString `json:"status"`
+	Message       flexString `json:"message"`
+	PublicMessage flexString `json:"public_message,omitempty"`
+	PublicCode    flexString `json:"public_code,omitempty"`
+	Detail        flexString `json:"detail,omitempty"`
+	CreatedAt     flexString `json:"created_at"`
 }
 
 type cdkOrderSnapshot struct {
