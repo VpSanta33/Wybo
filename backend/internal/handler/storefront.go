@@ -358,6 +358,10 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 			if prod.DeliveryMode == model.DeliveryManual || prod.Stock > 0 {
 				availability = "InStock"
 			}
+			handlingMax := 0
+			if prod.DeliveryMode == model.DeliveryManual {
+				handlingMax = 1
+			}
 			item["offers"] = map[string]any{
 				"@type":         "Offer",
 				"url":           p.Meta.URL,
@@ -366,6 +370,38 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 				"itemCondition": "https://schema.org/NewCondition",
 				"availability":  "https://schema.org/" + availability,
 				"seller":        map[string]any{"@type": "Organization", "name": name},
+				"shippingDetails": map[string]any{
+					"@type": "OfferShippingDetails",
+					"shippingRate": map[string]any{
+						"@type":    "MonetaryAmount",
+						"value":    0,
+						"currency": "CNY",
+					},
+					"shippingDestination": map[string]any{
+						"@type":          "DefinedRegion",
+						"addressCountry": "CN",
+					},
+					"deliveryTime": map[string]any{
+						"@type": "ShippingDeliveryTime",
+						"handlingTime": map[string]any{
+							"@type":    "QuantitativeValue",
+							"minValue": 0,
+							"maxValue": handlingMax,
+							"unitCode": "DAY",
+						},
+						"transitTime": map[string]any{
+							"@type":    "QuantitativeValue",
+							"minValue": 0,
+							"maxValue": 0,
+							"unitCode": "DAY",
+						},
+					},
+				},
+				"hasMerchantReturnPolicy": map[string]any{
+					"@type":                "MerchantReturnPolicy",
+					"applicableCountry":    "CN",
+					"returnPolicyCategory": "https://schema.org/MerchantReturnNotPermitted",
+				},
 			}
 		}
 		if p.Meta.Indexable && prod.PriceCents > 0 {
@@ -393,6 +429,11 @@ func describePage(svc *service.Service, path string) (storefrontPage, int, error
 			"name":        name,
 			"url":         p.Meta.URL,
 			"description": p.Meta.Description,
+			"hasMerchantReturnPolicy": map[string]any{
+				"@type":                "MerchantReturnPolicy",
+				"applicableCountry":    "CN",
+				"returnPolicyCategory": "https://schema.org/MerchantReturnNotPermitted",
+			},
 		}
 		if p.Meta.Image != "" {
 			store["image"] = p.Meta.Image

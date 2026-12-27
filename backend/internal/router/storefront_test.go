@@ -141,9 +141,20 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 	for _, tc := range []struct{ host, price string }{{mainHost, "12.34"}, {subHost, "17.34"}} {
 		item := structured(tc.host, productURL)
 		offer := item["offers"].(map[string]any)
+		shipping := offer["shippingDetails"].(map[string]any)
+		rate := shipping["shippingRate"].(map[string]any)
+		dest := shipping["shippingDestination"].(map[string]any)
+		deliv := shipping["deliveryTime"].(map[string]any)
+		handling := deliv["handlingTime"].(map[string]any)
+		transit := deliv["transitTime"].(map[string]any)
+		retPolicy := offer["hasMerchantReturnPolicy"].(map[string]any)
 		if item["name"] != listing.Name || item["description"] != listing.Description || item["image"] != "https://"+tc.host+listing.Cover ||
 			item["sku"] != fmt.Sprintf("P%d", listing.ID) ||
-			offer["url"] != "https://"+tc.host+productURL || offer["priceCurrency"] != "CNY" || offer["price"] != tc.price || offer["availability"] != "https://schema.org/InStock" || offer["itemCondition"] != "https://schema.org/NewCondition" {
+			offer["url"] != "https://"+tc.host+productURL || offer["priceCurrency"] != "CNY" || offer["price"] != tc.price || offer["availability"] != "https://schema.org/InStock" || offer["itemCondition"] != "https://schema.org/NewCondition" ||
+			shipping["@type"] != "OfferShippingDetails" || rate["value"] != float64(0) || rate["currency"] != "CNY" || dest["addressCountry"] != "CN" ||
+			handling["minValue"] != float64(0) || handling["maxValue"] != float64(1) || handling["unitCode"] != "DAY" ||
+			transit["minValue"] != float64(0) || transit["maxValue"] != float64(0) || transit["unitCode"] != "DAY" ||
+			retPolicy["@type"] != "MerchantReturnPolicy" || retPolicy["applicableCountry"] != "CN" || retPolicy["returnPolicyCategory"] != "https://schema.org/MerchantReturnNotPermitted" {
 			t.Fatal(item)
 		}
 		prodHTML := get(tc.host, productURL, 200).Body.String()
@@ -198,8 +209,13 @@ func TestSearchPagesAndSitemaps(t *testing.T) {
 		t.Fatal("unpriced product advertised as an offer")
 	}
 	must(db.Model(&listing).Update("delivery_mode", model.DeliveryAuto).Error)
-	if structured(mainHost, productURL)["offers"].(map[string]any)["availability"] != "https://schema.org/OutOfStock" {
+	autoOffer := structured(mainHost, productURL)["offers"].(map[string]any)
+	if autoOffer["availability"] != "https://schema.org/OutOfStock" {
 		t.Fatal("sold-out product advertised in stock")
+	}
+	autoHandling := autoOffer["shippingDetails"].(map[string]any)["deliveryTime"].(map[string]any)["handlingTime"].(map[string]any)
+	if autoHandling["maxValue"] != float64(0) {
+		t.Fatalf("auto-delivery product should report 0-day handlingTime, got %+v", autoHandling)
 	}
 	if !strings.Contains(get(subHost, "/api/v1/page-meta?path="+productURL, 200).Body.String(), "茶") {
 		t.Fatal("SPA metadata missing")
