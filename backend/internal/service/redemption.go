@@ -1129,6 +1129,9 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 	resp, err := client.Redeem(ctx, deviceID, upstreamCookie, redemptionToken, preflightToken, session, clientReqID)
 	if err != nil {
 		var apiErr *CDKAPIError
+		if errors.As(err, &apiErr) && apiErr.MerchantFundingAlert {
+			s.queueMerchantRedeemFundingAlert(order.ID, order.OrderNo, product.Name, apiErr.ErrorCode, card.ID, rec.AttemptNo)
+		}
 		if errors.As(err, &apiErr) && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 {
 			restoreStatus := prevStatus
 			if restoreStatus == "" || restoreStatus == "submitted" {
@@ -1361,8 +1364,11 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 				}
 				updates["last_message"] = firstNonEmpty(sanitizeOptionalText(msg), latestEventMsg, "会员充值已完成")
 			case isRedemptionFailed(orderStatus):
-				if isInternalMerchantFundingMessage(msg) {
+				if isInternalMerchantFundingError(string(o.ErrorCode), msg) {
 					log.Printf("[cdk] order %d failed due to merchant funding/channel constraint (code=%s)", int64(o.OrderID), string(o.ErrorCode))
+					var orderNo string
+					_ = s.db.Model(&model.Order{}).Select("order_no").Where("id = ?", rec.OrderID).Scan(&orderNo).Error
+					s.queueMerchantRedeemFundingAlert(rec.OrderID, orderNo, product.Name, string(o.ErrorCode), card.ID, rec.AttemptNo)
 				}
 				if o.CanResubmit == nil && !isCDKLockedForRetry(string(o.CDKStatus)) {
 					updates["can_resubmit"] = true
@@ -1694,4 +1700,252 @@ func (s *Service) QueueUnredeemedReminders() int {
 		_ = err
 	}
 	return queued
+}
+
+type AdminRedemptionSummary struct {
+	Attention    int64 `json:"attention"`
+	InProgress   int64 `json:"in_progress"`
+	NeedsCaptcha int64 `json:"needs_captcha"`
+	Failed       int64 `json:"failed"`
+	Unredeemed   int64 `json:"unredeemed"`
+	Succeeded    int64 `json:"succeeded"`
+	Total        int64 `json:"total"`
+}
+
+type AdminRedemptionListItem struct {
+	OrderID            uint       `json:"order_id"`
+	OrderNo            string     `json:"order_no"`
+	OrderEmail         string     `json:"order_email"`
+	PaidAt             *time.Time `json:"paid_at,omitempty"`
+	CardID             uint       `json:"card_id"`
+	ProductID          uint       `json:"product_id"`
+	ProductName        string     `json:"product_name"`
+	ProductType        string     `json:"product_type"`
+	PlanKey            string     `json:"plan_key"`
+	RemoteOrderID      int64      `json:"remote_order_id,omitempty"`
+	Bucket             string     `json:"bucket"` // needs_captcha | failed | in_progress | unredeemed | succeeded
+	Status             string     `json:"status"`
+	Stage              string     `json:"stage"`
+	CDKStatus          string     `json:"cdk_status"`
+	AttemptNo          int        `json:"attempt_no"`
+	AccountEmailMasked string     `json:"account_email_masked"`
+	LastErrorCode      string     `json:"last_error_code"`
+	LastMessage        string     `json:"last_message"`
+	NeedsCaptcha       bool       `json:"needs_captcha"`
+	StaleUnredeemed    bool       `json:"stale_unredeemed"`
+	LastSyncedAt       *time.Time `json:"last_synced_at,omitempty"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+type AdminRedemptionListResult struct {
+	Summary AdminRedemptionSummary    `json:"summary"`
+	List    []AdminRedemptionListItem `json:"list"`
+	Total   int64                     `json:"total"`
+	Page    int                       `json:"page"`
+	Size    int                       `json:"size"`
+}
+
+// AdminListRedemptions lists direct-redeem cards across completed orders alongside
+// any existing CardRedemption state so merchants can monitor active jobs, 3DS prompts,
+// failed retries, and stale unredeemed orders in one queue. Raw card codes and
+// upstream cookies are never selected or returned.
+func (s *Service) AdminListRedemptions(filter, query string, page, size int) (*AdminRedemptionListResult, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	filter = strings.ToLower(strings.TrimSpace(filter))
+	if filter == "" {
+		filter = "all"
+	}
+	kw := strings.ToLower(strings.TrimSpace(query))
+
+	type joinedRow struct {
+		OrderID            uint
+		OrderNo            string
+		OrderEmail         string
+		PaidAt             *time.Time
+		OrderUpdatedAt     time.Time
+		CardID             uint
+		ProductID          uint
+		ProductName        string
+		RedeemProductHint  string
+		RecID              uint
+		ProductType        string
+		PlanKey            string
+		RemoteOrderID      int64
+		Status             string
+		Stage              string
+		CDKStatus          string
+		CaptchaKind        string
+		AttemptNo          int
+		AccountEmailMasked string
+		LastErrorCode      string
+		LastMessage        string
+		LastSyncedAt       *time.Time
+		RecUpdatedAt       *time.Time
+	}
+
+	var rows []joinedRow
+	err := s.db.Table("cards").
+		Select(`orders.id AS order_id, orders.order_no, orders.email AS order_email, orders.paid_at, orders.updated_at AS order_updated_at,
+			cards.id AS card_id, cards.product_id, products.name AS product_name, products.redeem_product_hint,
+			COALESCE(card_redemptions.id, 0) AS rec_id,
+			COALESCE(card_redemptions.product_type, '') AS product_type,
+			COALESCE(card_redemptions.plan_key, '') AS plan_key,
+			COALESCE(card_redemptions.remote_order_id, 0) AS remote_order_id,
+			COALESCE(card_redemptions.status, '') AS status,
+			COALESCE(card_redemptions.stage, '') AS stage,
+			COALESCE(card_redemptions.cdk_status, '') AS cdk_status,
+			COALESCE(card_redemptions.captcha_kind, '') AS captcha_kind,
+			COALESCE(card_redemptions.attempt_no, 0) AS attempt_no,
+			COALESCE(card_redemptions.account_email_masked, '') AS account_email_masked,
+			COALESCE(card_redemptions.last_error_code, '') AS last_error_code,
+			COALESCE(card_redemptions.last_message, '') AS last_message,
+			card_redemptions.last_synced_at,
+			card_redemptions.updated_at AS rec_updated_at`).
+		Joins("JOIN orders ON orders.id = cards.order_id").
+		Joins("JOIN products ON products.id = cards.product_id").
+		Joins("LEFT JOIN card_redemptions ON card_redemptions.card_id = cards.id").
+		Where("orders.status = ? AND orders.refunded_cents = 0 AND products.direct_redeem = ?", model.OrderCompleted, true).
+		Order("COALESCE(card_redemptions.updated_at, orders.paid_at, orders.created_at) DESC, cards.id DESC").
+		Limit(2000).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now()
+	staleCutoff := now.Add(-15 * time.Minute)
+	var summary AdminRedemptionSummary
+	filtered := make([]AdminRedemptionListItem, 0, len(rows))
+
+	for _, r := range rows {
+		rawStatus := firstNonEmpty(r.Status, "unredeemed")
+		cdkStatus := firstNonEmpty(r.CDKStatus, "unused")
+		succeeded := isRedemptionSucceeded(rawStatus) || strings.EqualFold(cdkStatus, "used") || strings.EqualFold(cdkStatus, "consumed")
+		needsCap := !succeeded && needsNativeCaptcha(rawStatus, r.Stage, r.CaptchaKind)
+		inProg := !succeeded && !needsCap && isRedemptionInProgress(rawStatus, r.Stage)
+		failed := !succeeded && !needsCap && !inProg && isRedemptionFailed(rawStatus)
+
+		bucket := "unredeemed"
+		switch {
+		case succeeded:
+			bucket = "succeeded"
+		case needsCap:
+			bucket = "needs_captcha"
+		case failed:
+			bucket = "failed"
+		case inProg:
+			bucket = "in_progress"
+		default:
+			bucket = "unredeemed"
+		}
+
+		staleUnredeemed := bucket == "unredeemed" && r.PaidAt != nil && r.PaidAt.Before(staleCutoff)
+		needsAttention := bucket == "needs_captcha" || bucket == "failed" || staleUnredeemed
+
+		summary.Total++
+		switch bucket {
+		case "succeeded":
+			summary.Succeeded++
+		case "needs_captcha":
+			summary.NeedsCaptcha++
+		case "failed":
+			summary.Failed++
+		case "in_progress":
+			summary.InProgress++
+		case "unredeemed":
+			summary.Unredeemed++
+		}
+		if needsAttention {
+			summary.Attention++
+		}
+
+		// Filter by bucket
+		switch filter {
+		case "attention":
+			if !needsAttention {
+				continue
+			}
+		case "in_progress", "needs_captcha", "failed", "unredeemed", "succeeded":
+			if bucket != filter {
+				continue
+			}
+		}
+
+		productType := r.ProductType
+		if productType == "" {
+			productType = inferProductType(r.RedeemProductHint, "", r.PlanKey, r.ProductName)
+		}
+
+		if kw != "" {
+			haystack := strings.ToLower(fmt.Sprintf("%s %s %s %s %s %d %s",
+				r.OrderNo, r.OrderEmail, r.AccountEmailMasked, r.ProductName, r.LastErrorCode, r.RemoteOrderID, productType))
+			if !strings.Contains(haystack, kw) {
+				continue
+			}
+		}
+
+		updatedAt := r.OrderUpdatedAt
+		if r.RecUpdatedAt != nil && !r.RecUpdatedAt.IsZero() {
+			updatedAt = *r.RecUpdatedAt
+		} else if r.PaidAt != nil && !r.PaidAt.IsZero() {
+			updatedAt = *r.PaidAt
+		}
+		attemptNo := r.AttemptNo
+		if attemptNo <= 0 && r.RecID > 0 {
+			attemptNo = 1
+		}
+
+		filtered = append(filtered, AdminRedemptionListItem{
+			OrderID:            r.OrderID,
+			OrderNo:            r.OrderNo,
+			OrderEmail:         r.OrderEmail,
+			PaidAt:             r.PaidAt,
+			CardID:             r.CardID,
+			ProductID:          r.ProductID,
+			ProductName:        r.ProductName,
+			ProductType:        productType,
+			PlanKey:            r.PlanKey,
+			RemoteOrderID:      r.RemoteOrderID,
+			Bucket:             bucket,
+			Status:             rawStatus,
+			Stage:              r.Stage,
+			CDKStatus:          cdkStatus,
+			AttemptNo:          attemptNo,
+			AccountEmailMasked: r.AccountEmailMasked,
+			LastErrorCode:      r.LastErrorCode,
+			LastMessage:        r.LastMessage,
+			NeedsCaptcha:       needsCap,
+			StaleUnredeemed:    staleUnredeemed,
+			LastSyncedAt:       r.LastSyncedAt,
+			UpdatedAt:          updatedAt,
+		})
+	}
+
+	total := int64(len(filtered))
+	start := (page - 1) * size
+	if start >= len(filtered) {
+		return &AdminRedemptionListResult{
+			Summary: summary,
+			List:    []AdminRedemptionListItem{},
+			Total:   total,
+			Page:    page,
+			Size:    size,
+		}, nil
+	}
+	end := start + size
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return &AdminRedemptionListResult{
+		Summary: summary,
+		List:    filtered[start:end],
+		Total:   total,
+		Page:    page,
+		Size:    size,
+	}, nil
 }

@@ -28,7 +28,10 @@ import {
   redeemStatus,
   redeemSubmit,
   type CardRedemptionView,
+  type RedeemCaptchaCompleteResult,
+  type RedeemCaptchaParamsResult,
   type RedeemPreflightResult,
+  type RedeemRecoverResult,
   type ShopOrder,
 } from "./api";
 
@@ -542,7 +545,23 @@ function formatClock(sec: number) {
   return `${mm}:${ss}`;
 }
 
-function RedemptionModal({
+export interface RedeemApiAdapter {
+  preview: () => Promise<{
+    already_active: boolean;
+    redemption: CardRedemptionView;
+  }>;
+  preflight: (session: string) => Promise<RedeemPreflightResult>;
+  recover: (preflightToken: string) => Promise<RedeemRecoverResult>;
+  submit: (payload: {
+    preflightToken?: string;
+    session?: string;
+  }) => Promise<CardRedemptionView>;
+  status: () => Promise<CardRedemptionView>;
+  captchaParams: () => Promise<RedeemCaptchaParamsResult>;
+  captchaComplete: () => Promise<RedeemCaptchaCompleteResult>;
+}
+
+export function RedemptionModal({
   orderNo,
   contact,
   rec,
@@ -551,6 +570,9 @@ function RedemptionModal({
   onUpdate,
   onSyncOrder,
   onClose,
+  adapter,
+  inline = false,
+  closeLabel,
 }: {
   orderNo: string;
   contact: string;
@@ -560,6 +582,9 @@ function RedemptionModal({
   onUpdate: (next: CardRedemptionView) => void;
   onSyncOrder: () => void;
   onClose: () => void;
+  adapter?: RedeemApiAdapter;
+  inline?: boolean;
+  closeLabel?: string;
 }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(() => {
     if (rec.succeeded || rec.in_progress) return 4;
@@ -615,8 +640,9 @@ function RedemptionModal({
     onClose();
   }, [lockClose, onClose]);
 
-  // Body scroll lock + Escape key close
+  // Body scroll lock + Escape key close (modal mode only)
   useEffect(() => {
+    if (inline) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
@@ -627,7 +653,7 @@ function RedemptionModal({
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
     };
-  }, [handleClose]);
+  }, [handleClose, inline]);
 
   const pollStatus = useCallback(
     async (silent = true) => {
@@ -636,7 +662,9 @@ function RedemptionModal({
         setError("");
       }
       try {
-        const fresh = await redeemStatus(orderNo, rec.card_id, contact);
+        const fresh = adapter
+          ? await adapter.status()
+          : await redeemStatus(orderNo, rec.card_id, contact);
         onUpdate(fresh);
         if (fresh.succeeded || fresh.in_progress) {
           setStep(4);
@@ -650,14 +678,16 @@ function RedemptionModal({
         if (!silent) setBusy("");
       }
     },
-    [orderNo, rec.card_id, rec.succeeded, contact, onUpdate, onSyncOrder],
+    [adapter, orderNo, rec.card_id, rec.succeeded, contact, onUpdate, onSyncOrder],
   );
 
   const runPreview = useCallback(async () => {
     setBusy("preview");
     setError("");
     try {
-      const res = await redeemPreview(orderNo, rec.card_id, contact);
+      const res = adapter
+        ? await adapter.preview()
+        : await redeemPreview(orderNo, rec.card_id, contact);
       onUpdate(res.redemption);
       setPreflight(null);
       setRecoverChecked(false);
@@ -672,7 +702,7 @@ function RedemptionModal({
     } finally {
       setBusy("");
     }
-  }, [orderNo, rec.card_id, contact, onUpdate]);
+  }, [adapter, orderNo, rec.card_id, contact, onUpdate]);
 
   // Auto-run Step 1 preview immediately when opening an unredeemed card modal
   useEffect(() => {
@@ -736,7 +766,9 @@ function RedemptionModal({
     setBusy("preflight");
     setError("");
     try {
-      const res = await redeemPreflight(orderNo, rec.card_id, contact, sessionInput.trim());
+      const res = adapter
+        ? await adapter.preflight(sessionInput.trim())
+        : await redeemPreflight(orderNo, rec.card_id, contact, sessionInput.trim());
       setPreflight(res);
       setRecoverChecked(false);
       if (res.preflight_skipped) {
@@ -756,12 +788,14 @@ function RedemptionModal({
     setBusy("recover");
     setError("");
     try {
-      const res = await redeemRecoverSubscription(
-        orderNo,
-        rec.card_id,
-        contact,
-        preflight.preflight_token,
-      );
+      const res = adapter
+        ? await adapter.recover(preflight.preflight_token)
+        : await redeemRecoverSubscription(
+            orderNo,
+            rec.card_id,
+            contact,
+            preflight.preflight_token,
+          );
       if (res.preflight) {
         setPreflight(res.preflight);
       } else if (res.status === "cleared") {
@@ -792,10 +826,15 @@ function RedemptionModal({
     try {
       const requiresToken =
         preflight?.requires_preflight_token ?? rec.requires_preflight_token;
-      const fresh = await redeemSubmit(orderNo, rec.card_id, contact, {
-        preflightToken: requiresToken ? preflight?.preflight_token : undefined,
-        session: requiresToken ? undefined : sessionInput.trim(),
-      });
+      const fresh = adapter
+        ? await adapter.submit({
+            preflightToken: requiresToken ? preflight?.preflight_token : undefined,
+            session: requiresToken ? undefined : sessionInput.trim(),
+          })
+        : await redeemSubmit(orderNo, rec.card_id, contact, {
+            preflightToken: requiresToken ? preflight?.preflight_token : undefined,
+            session: requiresToken ? undefined : sessionInput.trim(),
+          });
       setSessionInput("");
       setPreflight(null);
       onUpdate(fresh);
@@ -817,7 +856,9 @@ function RedemptionModal({
     setCaptchaNotice("");
     captchaExpiredRef.current = false;
     try {
-      const params = await redeemCaptchaParams(orderNo, rec.card_id, contact);
+      const params = adapter
+        ? await adapter.captchaParams()
+        : await redeemCaptchaParams(orderNo, rec.card_id, contact);
       if (!params.publishable_key || !params.client_secret) {
         throw new Error("未获取到有效的 3DS 验证参数，请点击刷新状态后重试");
       }
@@ -858,7 +899,9 @@ function RedemptionModal({
       if (actionResult.error) {
         setCaptchaNotice(actionResult.error.message || "安全验证未通过，正在回报结果…");
       }
-      const completed = await redeemCaptchaComplete(orderNo, rec.card_id, contact);
+      const completed = adapter
+        ? await adapter.captchaComplete()
+        : await redeemCaptchaComplete(orderNo, rec.card_id, contact);
       setCaptchaDeadline(0);
       onUpdate(completed.redemption);
       setCaptchaNotice(
@@ -890,18 +933,11 @@ function RedemptionModal({
     : ["自动验码", "填写凭据", "完成充值"];
   const activeVisualStep = rec.supports_preflight ? step : step === 4 ? 3 : step;
 
-  const modalNode = (
-    <div
-      className="insite-modal-backdrop"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleClose();
-      }}
-    >
+  const sheetNode = (
       <div
-        className="insite-modal-sheet"
-        role="dialog"
-        aria-modal="true"
+        className={`insite-modal-sheet${inline ? " is-inline" : ""}`}
+        role={inline ? "region" : "dialog"}
+        aria-modal={inline ? undefined : true}
         aria-label={`站内兑换充值 · ${rec.product_name || guide.title}`}
       >
         {/* Header */}
@@ -917,12 +953,12 @@ function RedemptionModal({
             </div>
             <button
               type="button"
-              className="insite-modal-close"
+              className={inline ? "insite-inline-switch" : "insite-modal-close"}
               onClick={handleClose}
               disabled={lockClose}
-              aria-label="关闭兑换弹窗"
+              aria-label={closeLabel || "关闭兑换弹窗"}
             >
-              <X size={18} />
+              {inline ? (closeLabel || "更换卡密") : <X size={18} />}
             </button>
           </div>
           <h3 className="insite-modal-title">{rec.product_name || guide.title}</h3>
@@ -1782,6 +1818,21 @@ function RedemptionModal({
           )}
         </footer>
       </div>
+  );
+
+  if (inline) {
+    return sheetNode;
+  }
+
+  const modalNode = (
+    <div
+      className="insite-modal-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
+      {sheetNode}
     </div>
   );
 

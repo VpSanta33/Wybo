@@ -144,8 +144,18 @@ func (s *Service) CreateCheckout(ctx context.Context, code string, req *pay.Crea
 	if code == model.GatewayEpay || code == model.GatewayNiuniu || code == model.GatewayCyberpay {
 		attempt.ProviderID = "merchant:" + order.OrderNo
 	}
-	if b, err := strconv.ParseInt(cfg["fee_bps"], 10, 64); err == nil {
-		if f, err := strconv.ParseInt(cfg["fee_fixed_cents"], 10, 64); err == nil {
+	feeBpsRaw := strings.TrimSpace(cfg["fee_bps"])
+	feeFixedRaw := strings.TrimSpace(cfg["fee_fixed_cents"])
+	if feeBpsRaw != "" || feeFixedRaw != "" {
+		var b, f int64
+		var errB, errF error
+		if feeBpsRaw != "" {
+			b, errB = strconv.ParseInt(feeBpsRaw, 10, 64)
+		}
+		if feeFixedRaw != "" {
+			f, errF = strconv.ParseInt(feeFixedRaw, 10, 64)
+		}
+		if errB == nil && errF == nil {
 			attempt.FeeBps = &b
 			attempt.FeeFixed = &f
 		}

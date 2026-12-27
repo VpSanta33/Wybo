@@ -159,6 +159,19 @@ class NativeDeployTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("校验失败", result.stderr)
 
+    def test_backup_script_supports_encrypted_offsite_r2_and_telegram(self):
+        script = ROOT / "deploy/backup.sh"
+        syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        text = script.read_text()
+        self.assertIn("openssl enc -aes-256-cbc -pbkdf2", text)
+        self.assertIn("BACKUP_S3_BUCKET", text)
+        self.assertIn("BACKUP_S3_ENDPOINT", text)
+        self.assertIn("BACKUP_TG_BOT_TOKEN", text)
+        self.assertIn("--config \"$CURL_CFG\"", text)
+        self.assertIn("--exclude='wybo/backup.env'", text)
+        self.assertTrue((ROOT / "deploy/backup.env.example").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

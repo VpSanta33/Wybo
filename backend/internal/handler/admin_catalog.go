@@ -63,6 +63,7 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		RedeemGuide        string `json:"redeem_guide"`
 		DirectRedeem       bool   `json:"direct_redeem"`
 		RedeemProductHint  string `json:"redeem_product_hint"`
+		BillingCycleDays   int    `json:"billing_cycle_days"`
 		IsNew              bool   `json:"is_new"`
 		Featured           bool   `json:"featured"`
 		Sort               int    `json:"sort"`
@@ -75,12 +76,17 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		response.Error(c, 400, "分类和名称必填，价格不能为负数（0 表示待定价）")
 		return
 	}
+	if req.BillingCycleDays < -1 || req.BillingCycleDays > 3650 {
+		response.Error(c, 400, "订阅周期天数无效（支持 -1 关闭、0 自动识别或 1–3650 天）")
+		return
+	}
 	p := &model.Product{
 		CategoryID: req.CategoryID, Name: req.Name, Region: req.Region, Description: req.Description,
 		Cover: req.Cover, DeliveryMode: req.DeliveryMode, PriceCents: req.PriceCents, OriginalPriceCents: req.OriginalPriceCents,
 		CostCents: req.CostCents,
 		RedeemURL: req.RedeemURL, RedeemGuide: req.RedeemGuide,
 		DirectRedeem: req.DirectRedeem, RedeemProductHint: req.RedeemProductHint,
+		BillingCycleDays: req.BillingCycleDays,
 		IsNew: req.IsNew, Featured: req.Featured,
 		Sort: req.Sort, Enabled: true,
 	}

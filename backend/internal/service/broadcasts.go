@@ -177,6 +177,53 @@ func (s *Service) sendTelegramChannelMessage(ctx context.Context, htmlText, butt
 	return nil
 }
 
+// sendTelegramPrivateAlert sends an internal merchant alert ONLY to the dedicated private
+// tg_alert_chat_id (never to the public customer channel tg_channel_chat_id).
+func (s *Service) sendTelegramPrivateAlert(ctx context.Context, title, body string) error {
+	token := strings.TrimSpace(s.setting("tg_channel_bot_token", ""))
+	chatID := strings.TrimSpace(s.setting("tg_alert_chat_id", ""))
+	if token == "" || chatID == "" {
+		return errNotificationDisabled
+	}
+	htmlText := fmt.Sprintf("🚨 <b>%s</b>\n\n%s", html.EscapeString(title), html.EscapeString(body))
+	payload := map[string]interface{}{
+		"chat_id":                  chatID,
+		"text":                     htmlText,
+		"parse_mode":               "HTML",
+		"disable_web_page_preview": true,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	client, base := s.telegramClient()
+	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", base, url.PathEscape(token))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.New("无法连接 Telegram API")
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	var tgResp struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+	}
+	_ = json.Unmarshal(respBody, &tgResp)
+	if resp.StatusCode >= 300 || !tgResp.OK {
+		desc := strings.TrimSpace(tgResp.Description)
+		if desc == "" {
+			desc = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return fmt.Errorf("Telegram 私密告警发送失败：%s", desc)
+	}
+	return nil
+}
+
 // TestTelegramChannel sends a test announcement to verify the configured Bot Token and Channel ID.
 func (s *Service) TestTelegramChannel(ctx context.Context) error {
 	shop := s.shopName()

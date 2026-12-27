@@ -353,3 +353,149 @@ func buildNewArrivalEmail(shopName, baseURL, tgChannelURL, title, summary, unsub
 	)
 	return subject, textBody, htmlBody
 }
+
+func buildAbandonedOrderEmail(shopName, baseURL string, o model.Order, productNames []string, remainingMin int, supportHint string) (subject, textBody, htmlBody string) {
+	subject = fmt.Sprintf("您有一笔待支付订单尚未完成 · %s", shopName)
+	orderLink := orderTrackingURL(baseURL, o.OrderNo)
+	joinedProducts := strings.Join(productNames, "、")
+	if joinedProducts == "" {
+		joinedProducts = "已选数字商品"
+	}
+	amount := fmt.Sprintf("¥%.2f", float64(o.TotalCents)/100)
+	remainText := "即将过期"
+	if remainingMin > 0 {
+		remainText = fmt.Sprintf("约 %d 分钟内有效", remainingMin)
+	}
+
+	var tb strings.Builder
+	fmt.Fprintf(&tb, "您好，您在 %s 提交的订单 %s（%s，金额 %s）尚未完成支付（%s）。\n\n", shopName, o.OrderNo, joinedProducts, amount, remainText)
+	if orderLink != "" {
+		fmt.Fprintf(&tb, "点击下方链接可一键回到订单页继续付款，付款后将自动发货：\n%s\n\n", orderLink)
+	}
+	if strings.TrimSpace(supportHint) != "" {
+		fmt.Fprintf(&tb, "若支付过程遇到疑问，请联系客服：%s\n\n", supportHint)
+	}
+	tb.WriteString("如果您已重新下单或不需要此订单，直接忽略即可，订单超时后将自动关闭。\n" + shopName)
+	textBody = tb.String()
+
+	ctaBlock := ""
+	if orderLink != "" {
+		ctaBlock = fmt.Sprintf(
+			`<div style="margin:22px 0;">
+				<a href="%s" style="display:inline-block;background:#181715;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:999px;">继续完成支付 →</a>
+			</div>`,
+			html.EscapeString(orderLink),
+		)
+	}
+	supportBlock := ""
+	if strings.TrimSpace(supportHint) != "" {
+		supportBlock = fmt.Sprintf(`<div style="margin-top:14px;padding:12px 14px;background:#f8f7f3;border-radius:12px;font-size:12px;color:#66635c;">支付遇阻？联系客服：%s</div>`, html.EscapeString(supportHint))
+	}
+
+	htmlBody = fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f8f7f3;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Microsoft YaHei',sans-serif;color:#181715;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e7e3da;border-radius:22px;padding:28px 26px;">
+    <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;color:#4338ca;margin-bottom:8px;">%s · 订单提醒</div>
+    <h1 style="margin:0 0 10px;font-size:21px;line-height:1.35;color:#181715;">您的订单尚未完成支付</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.65;color:#66635c;">
+      订单 <strong style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#181715;">%s</strong>（%s）金额 <strong style="color:#181715;">%s</strong>，目前仍处于待支付状态（%s）。付款后系统将自动秒发并支持站内一键直充。
+    </p>
+    %s
+    %s
+    <div style="margin-top:22px;padding-top:14px;border-top:1px solid #f0ede6;font-size:12px;color:#928e85;">
+      如您已放弃购买或已重新下单，可忽略此邮件，超时将自动释放库存 · %s
+    </div>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(shopName),
+		html.EscapeString(o.OrderNo),
+		html.EscapeString(joinedProducts),
+		html.EscapeString(amount),
+		html.EscapeString(remainText),
+		ctaBlock,
+		supportBlock,
+		html.EscapeString(shopName),
+	)
+	return subject, textBody, htmlBody
+}
+
+func buildRenewalReminderEmail(shopName, baseURL string, o model.Order, productID uint, productName, expiresDate, couponCode, supportHint string) (subject, textBody, htmlBody string) {
+	subject = fmt.Sprintf("您的「%s」即将到期，提前续费不断档 · %s", productName, shopName)
+	buyLink := strings.TrimRight(baseURL, "/")
+	if validHTTPURL(baseURL) && productID > 0 {
+		buyLink = fmt.Sprintf("%s/p/%d", strings.TrimRight(baseURL, "/"), productID)
+	}
+	couponCode = strings.TrimSpace(couponCode)
+
+	var tb strings.Builder
+	fmt.Fprintf(&tb, "您好，您在 %s 购买的「%s」（订单 %s）预计将在 %s 左右到期。\n\n", shopName, productName, o.OrderNo, expiresDate)
+	if couponCode != "" {
+		fmt.Fprintf(&tb, "老客续费专属优惠码：%s（下单时填写即可享受续费优惠）\n\n", couponCode)
+	}
+	if validHTTPURL(buyLink) {
+		fmt.Fprintf(&tb, "一键前往续费：\n%s\n\n", buyLink)
+	}
+	if strings.TrimSpace(supportHint) != "" {
+		fmt.Fprintf(&tb, "如需续费协助，请联系客服：%s\n\n", supportHint)
+	}
+	tb.WriteString("感谢您的支持，祝您使用愉快！\n" + shopName)
+	textBody = tb.String()
+
+	couponBlock := ""
+	if couponCode != "" {
+		couponBlock = fmt.Sprintf(
+			`<div style="margin:18px 0;padding:16px 18px;border-radius:16px;background:linear-gradient(135deg,#eef2ff 0%%,#f5f3ff 100%%);border:1px dashed #818cf8;">
+				<div style="font-size:12px;font-weight:600;color:#4338ca;margin-bottom:4px;">老客续费专属优惠码</div>
+				<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;font-weight:800;letter-spacing:0.06em;color:#181715;">%s</div>
+				<div style="font-size:12px;color:#66635c;margin-top:4px;">在结算弹窗展开「使用优惠码」粘贴即可生效</div>
+			</div>`,
+			html.EscapeString(couponCode),
+		)
+	}
+	ctaBlock := ""
+	if validHTTPURL(buyLink) {
+		ctaBlock = fmt.Sprintf(
+			`<div style="margin:20px 0 8px;">
+				<a href="%s" style="display:inline-block;background:#181715;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:999px;">立即续费「%s」→</a>
+			</div>`,
+			html.EscapeString(buyLink),
+			html.EscapeString(productName),
+		)
+	}
+	supportBlock := ""
+	if strings.TrimSpace(supportHint) != "" {
+		supportBlock = fmt.Sprintf(`<div style="margin-top:14px;padding:12px 14px;background:#f8f7f3;border-radius:12px;font-size:12px;color:#66635c;">需要帮助？客服联系：%s</div>`, html.EscapeString(supportHint))
+	}
+
+	htmlBody = fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f8f7f3;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Microsoft YaHei',sans-serif;color:#181715;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e7e3da;border-radius:22px;padding:28px 26px;">
+    <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;color:#4338ca;margin-bottom:8px;">%s · 到期续费提醒</div>
+    <h1 style="margin:0 0 10px;font-size:21px;line-height:1.35;color:#181715;">您的会员服务即将到期</h1>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#66635c;">
+      您此前购买的 <strong style="color:#181715;">%s</strong> 预计将于 <strong style="color:#4338ca;">%s</strong> 左右到期。为避免使用中断，建议提前续费并直接站内一键充值。
+    </p>
+    %s
+    %s
+    %s
+    <div style="margin-top:22px;padding-top:14px;border-top:1px solid #f0ede6;font-size:12px;color:#928e85;">
+      如您已完成续费请忽略此邮件 · %s
+    </div>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(shopName),
+		html.EscapeString(productName),
+		html.EscapeString(expiresDate),
+		couponBlock,
+		ctaBlock,
+		supportBlock,
+		html.EscapeString(shopName),
+	)
+	return subject, textBody, htmlBody
+}

@@ -41,6 +41,7 @@ import {
   Send,
   Store,
   Waves,
+  Zap,
 } from "lucide-react";
 import {
   adminApi,
@@ -53,6 +54,7 @@ import {
 import { Banner, Busy } from "./ui";
 const Stations = lazy(() => import("./Stations"));
 const Dashboard = lazy(() => import("./Dashboard"));
+const Redemptions = lazy(() => import("./Redemptions"));
 import Products from "./Products";
 import Broadcasts from "./Broadcasts";
 import { Orders, Inventory, Agents } from "./Commerce";
@@ -121,6 +123,12 @@ const navigation = [
     label: "订单管理",
     path: "/orders",
     icon: ShoppingBag,
+    permission: "orders.read",
+  },
+  {
+    label: "直充监控",
+    path: "/redemptions",
+    icon: Zap,
     permission: "orders.read",
   },
   {
@@ -740,6 +748,10 @@ export default function AdminApp() {
                 <Route
                   path={base + "/orders"}
                   element={<Orders notify={setToast} />}
+                />
+                <Route
+                  path={base + "/redemptions"}
+                  element={<Redemptions base={base} notify={setToast} />}
                 />
                 <Route
                   path={base + "/inventory"}

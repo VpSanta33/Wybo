@@ -85,7 +85,7 @@ export function useDocumentMetadata(path: string, site: Record<string, string>, 
     previousSite.current = site;
     if (initialPath?.content === path && sameBrand) return;
     initialPath?.remove();
-    const titles: Record<string, string> = { "/": "数字商品商店", "/guide": "购买指南", "/orders": "我的订单", "/apply": "分站申请", "/agent": "代理工作台", "/activate": "分站激活" };
+    const titles: Record<string, string> = { "/": "数字商品商店", "/guide": "购买指南", "/orders": "我的订单", "/redeem": "卡密自助兑换", "/apply": "分站申请", "/agent": "代理工作台", "/activate": "分站激活" };
     const product = isProductPath(path);
     const guideArticle = isGuidePath(path);
     const crawlable = product || guideArticle || path === "/" || path === "/guide";

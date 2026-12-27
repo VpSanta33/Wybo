@@ -224,6 +224,7 @@ export interface AdminProduct {
   redeem_guide: string;
   direct_redeem?: boolean;
   redeem_product_hint?: string;
+  billing_cycle_days?: number;
   is_new?: boolean;
   featured?: boolean;
   stock: number;

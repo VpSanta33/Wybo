@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/wybo/backend/internal/model"
@@ -114,11 +115,29 @@ func (s *Service) Dashboard() (map[string]interface{}, error) {
 
 // ListOrders 订单列表
 func (s *Service) ListOrders(status string, page, size int) ([]model.Order, int64, error) {
+	return s.ListOrdersFiltered(status, "", page, size)
+}
+
+func (s *Service) ListOrdersFiltered(status, keyword string, page, size int) ([]model.Order, int64, error) {
 	var list []model.Order
 	var total int64
 	q := s.db.Model(&model.Order{}).Where("cleaned_at IS NULL")
 	if status != "" {
 		q = q.Where("status = ?", status)
+	}
+	if kw := strings.ToLower(strings.TrimSpace(keyword)); kw != "" {
+		like := "%" + kw + "%"
+		if s.db.Migrator().HasTable(&model.CardRedemption{}) {
+			q = q.Where(
+				"LOWER(orders.order_no) LIKE ? OR LOWER(orders.contact) LIKE ? OR LOWER(orders.email) LIKE ? OR EXISTS (SELECT 1 FROM cards WHERE cards.order_id = orders.id AND LOWER(cards.code) LIKE ?) OR EXISTS (SELECT 1 FROM card_redemptions WHERE card_redemptions.order_id = orders.id AND LOWER(card_redemptions.account_email_masked) LIKE ?)",
+				like, like, like, like, like,
+			)
+		} else {
+			q = q.Where(
+				"LOWER(orders.order_no) LIKE ? OR LOWER(orders.contact) LIKE ? OR LOWER(orders.email) LIKE ? OR EXISTS (SELECT 1 FROM cards WHERE cards.order_id = orders.id AND LOWER(cards.code) LIKE ?)",
+				like, like, like, like,
+			)
+		}
 	}
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err

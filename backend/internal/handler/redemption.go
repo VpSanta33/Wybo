@@ -241,3 +241,15 @@ func (h *Handler) AdminSyncOrderRedemptions(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"card_redemptions": rows})
 }
+
+// AdminListRedemptions lists direct-redeem monitor queue and summary counters.
+func (h *Handler) AdminListRedemptions(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
+	res, err := h.svc.AdminListRedemptions(c.Query("filter"), c.Query("q"), page, size)
+	if err != nil {
+		response.Error(c, 500, "加载直充监控列表失败")
+		return
+	}
+	response.OK(c, res)
+}

@@ -39,6 +39,7 @@ import {
 } from "./api";
 import { faqs } from "./data";
 import OrderResult from "./OrderResult";
+import StandaloneRedeem from "./StandaloneRedeem";
 import { ErrorMessage, Modal } from "./components";
 import Storefront from "./Storefront";
 import GuideArticle, { usePublicGuides } from "./GuideArticle";
@@ -185,6 +186,7 @@ function App() {
                 精选商店
               </NavLink>
               <NavLink to="/orders">我的订单</NavLink>
+              <NavLink to="/redeem">卡密兑换</NavLink>
               <NavLink to="/guide">购买指南</NavLink>
             </nav>
             <div className="b-header-right">
@@ -215,6 +217,7 @@ function App() {
               精选商店
             </NavLink>
             <NavLink to="/orders">我的订单</NavLink>
+            <NavLink to="/redeem">卡密兑换</NavLink>
             <NavLink to="/guide">购买指南</NavLink>
           </nav>
         </div>
@@ -230,6 +233,7 @@ function App() {
           <Route path="/" element={shop} />
           <Route path="/p/*" element={shop} />
           <Route path="/orders" element={<Orders onCopy={copy} />} />
+          <Route path="/redeem" element={<StandaloneRedeem />} />
           <Route
             path="/guide"
             element={<Guide onHelp={() => setInfo("help")} demo={demoMode} />}
@@ -274,6 +278,7 @@ function App() {
           )}
           {site.station_apply_enabled === "true" &&
             site.is_station !== "true" && <Link to="/apply">申请代理分站</Link>}
+          <Link to="/redeem">卡密兑换</Link>
           <Link to="/guide">购买指南</Link>
           <button onClick={() => setInfo("privacy")}>隐私说明</button>
           <button

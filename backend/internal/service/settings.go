@@ -18,12 +18,14 @@ var allowedSettings = map[string]bool{
 	"customer_service": true, "support_qq_group": true, "support_qq": true, "support_telegram": true, "support_whatsapp": true,
 	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true, "bigejia_enabled": true, "bigejia_verify": true,
 	"cdk_redeem_mode": true, "cdk_redeem_base_url": true, "cdk_reminder_enabled": true, "cdk_reminder_delay_minutes": true, "zovocard_api_key": true,
+	"abandoned_reminder_enabled": true, "abandoned_reminder_delay_minutes": true,
+	"renewal_reminder_enabled": true, "renewal_reminder_lead_days": true, "renewal_coupon_code": true,
 	"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret_key": true,
 	"backup_retention_days": true, "runtime_alert_email": true, "stock_threshold": true, "stock_alert_email": true, "backup_interval_hours": true, "reconcile_enabled": true,
 	"resend_enabled": true, "resend_api_key": true, "resend_from": true,
 	"order_push_enabled": true, "order_notify_email": true, "order_webhook_url": true, "order_webhook_secret": true,
 	"order_bark_enabled": true, "order_bark_server": true, "order_bark_key": true, "order_bark_group": true,
-	"tg_channel_enabled": true, "tg_channel_bot_token": true, "tg_channel_chat_id": true, "tg_channel_url": true, "tg_auto_broadcast_new": true,
+	"tg_channel_enabled": true, "tg_channel_bot_token": true, "tg_channel_chat_id": true, "tg_channel_url": true, "tg_auto_broadcast_new": true, "tg_alert_chat_id": true,
 	"pay_notify_base": true, "pay_return_url": true,
 }
 
@@ -92,12 +94,18 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["cdk_redeem_base_url"] = s.setting("cdk_redeem_base_url", defaultCDKRedeemBaseURL)
 	m["cdk_reminder_enabled"] = s.setting("cdk_reminder_enabled", "true")
 	m["cdk_reminder_delay_minutes"] = s.setting("cdk_reminder_delay_minutes", "15")
+	m["abandoned_reminder_enabled"] = s.setting("abandoned_reminder_enabled", "false")
+	m["abandoned_reminder_delay_minutes"] = s.setting("abandoned_reminder_delay_minutes", "10")
+	m["renewal_reminder_enabled"] = s.setting("renewal_reminder_enabled", "false")
+	m["renewal_reminder_lead_days"] = s.setting("renewal_reminder_lead_days", "3")
+	m["renewal_coupon_code"] = s.setting("renewal_coupon_code", "")
 	m["bigejia_enabled"] = s.setting("bigejia_enabled", "true")
 	m["bigejia_verify"] = s.setting("bigejia_verify", defaultBigejiaVerify)
 	m["tg_channel_enabled"] = s.setting("tg_channel_enabled", "false")
 	m["tg_channel_chat_id"] = s.setting("tg_channel_chat_id", "")
 	m["tg_channel_url"] = s.setting("tg_channel_url", "")
 	m["tg_auto_broadcast_new"] = s.setting("tg_auto_broadcast_new", "false")
+	m["tg_alert_chat_id"] = s.setting("tg_alert_chat_id", "")
 	return m, nil
 }
 
@@ -179,9 +187,9 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 				return errors.New("Telegram Bot Token 格式无效")
 			}
 		}
-		if k == "tg_channel_chat_id" && v != "" {
+		if (k == "tg_channel_chat_id" || k == "tg_alert_chat_id") && v != "" {
 			if len(v) > 128 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
-				return errors.New("Telegram 频道 ID 格式无效（填写 @频道名 或 -100 开头的数字 ID）")
+				return errors.New("Telegram Chat ID 格式无效（填写 @用户名 或数字 ID）")
 			}
 		}
 		if k == "tg_channel_url" && v != "" && !validHTTPURL(v) {
@@ -190,13 +198,30 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		if k == "cdk_redeem_mode" && v != "" && v != "self_hosted" && v != "zovocard" {
 			return errors.New("站内代充模式仅支持自托管站 (self_hosted) 或 ZovoCard 直连 (zovocard)")
 		}
-		if k == "cdk_reminder_enabled" && v != "true" && v != "false" {
-			return errors.New("未兑换邮件提醒开关无效")
+		if (k == "cdk_reminder_enabled" || k == "abandoned_reminder_enabled" || k == "renewal_reminder_enabled") && v != "true" && v != "false" {
+			return errors.New("自动邮件提醒开关无效")
 		}
 		if k == "cdk_reminder_delay_minutes" {
 			n, e := strconv.Atoi(v)
 			if e != nil || n < 5 || n > 1440 {
 				return errors.New("未兑换提醒延迟须在 5–1440 分钟之间")
+			}
+		}
+		if k == "abandoned_reminder_delay_minutes" {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 3 || n > 60 {
+				return errors.New("未支付挽回延迟须在 3–60 分钟之间")
+			}
+		}
+		if k == "renewal_reminder_lead_days" {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 1 || n > 15 {
+				return errors.New("续费提前提醒天数须在 1–15 天之间")
+			}
+		}
+		if k == "renewal_coupon_code" && v != "" {
+			if len(v) > 32 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("续费优惠码格式无效（最多 32 字符且不含空格）")
 			}
 		}
 		if k == "zovocard_api_key" && v != "" && v != maskedSecret {

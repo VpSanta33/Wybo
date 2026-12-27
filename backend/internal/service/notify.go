@@ -104,11 +104,25 @@ func (s *Service) sendNotification(ctx context.Context, job model.Notification) 
 		}
 		return s.sendBark(ctx, s.shopName()+" · "+title, job.Body)
 	}
+	if job.Channel == emailRedeemAlert {
+		to := strings.TrimSpace(s.setting("order_notify_email", ""))
+		if s.setting("order_push_enabled", "false") != "true" || s.setting("resend_enabled", "false") != "true" || to == "" {
+			return errNotificationDisabled
+		}
+		idem := fmt.Sprintf("wybo-alert-%d-%s", job.OrderID, job.EventKey)
+		return s.sendResend(ctx, to, "直充通道异常告警 · "+s.shopName(), job.Body, idem)
+	}
+	if job.Channel == tgRedeemAlert {
+		return s.sendTelegramPrivateAlert(ctx, s.shopName()+" · 直充通道异常告警", job.Body)
+	}
 	var o model.Order
 	if err := s.db.First(&o, job.OrderID).Error; err != nil {
 		return err
 	}
-	isCustomerEmail := job.Channel == "delivery_email" || job.Channel == "redeem_reminder"
+	isCustomerEmail := job.Channel == "delivery_email" ||
+		job.Channel == "redeem_reminder" ||
+		job.Channel == "abandoned_reminder" ||
+		job.Channel == "renewal_reminder"
 	if (isCustomerEmail || job.Channel == "merchant_email") && s.setting("resend_enabled", "false") != "true" {
 		return errNotificationDisabled
 	}
@@ -159,6 +173,41 @@ func (s *Service) sendNotification(ctx context.Context, job model.Notification) 
 		shop := s.orderShopName(o)
 		support := firstNonEmpty(s.setting("customer_service", ""), s.setting("support_telegram", ""), s.setting("support_qq", ""))
 		subject, textBody, htmlBody := buildUnredeemedReminderEmail(shop, s.orderPublicBaseURL(o), o, productNames, unredeemed, support)
+		return s.sendResendEmail(ctx, o.Email, subject, textBody, htmlBody, key)
+	}
+	if job.Channel == "abandoned_reminder" {
+		if s.setting("abandoned_reminder_enabled", "false") != "true" || o.Status != model.OrderPending || strings.TrimSpace(o.Email) == "" || time.Now().After(o.ExpiredAt) {
+			return errNotificationDisabled
+		}
+		items, err := s.OrderItems(o.ID)
+		if err != nil {
+			return err
+		}
+		names := make([]string, 0, len(items))
+		for _, it := range items {
+			if strings.TrimSpace(it.ProductName) != "" {
+				names = append(names, it.ProductName)
+			}
+		}
+		remainingMin := int(time.Until(o.ExpiredAt).Minutes())
+		shop := s.orderShopName(o)
+		support := firstNonEmpty(s.setting("customer_service", ""), s.setting("support_telegram", ""), s.setting("support_qq", ""))
+		subject, textBody, htmlBody := buildAbandonedOrderEmail(shop, s.orderPublicBaseURL(o), o, names, remainingMin, support)
+		return s.sendResendEmail(ctx, o.Email, subject, textBody, htmlBody, key)
+	}
+	if job.Channel == "renewal_reminder" {
+		if s.setting("renewal_reminder_enabled", "false") != "true" || o.Status != model.OrderCompleted || o.RefundedCents > 0 || strings.TrimSpace(o.Email) == "" {
+			return errNotificationDisabled
+		}
+		prodID, prodName, _, expiresAt, ok := s.orderRenewalTarget(o)
+		if !ok {
+			return errNotificationDisabled
+		}
+		shop := s.orderShopName(o)
+		support := firstNonEmpty(s.setting("customer_service", ""), s.setting("support_telegram", ""), s.setting("support_qq", ""))
+		couponCode := strings.TrimSpace(s.setting("renewal_coupon_code", ""))
+		expiresDate := expiresAt.In(businessLocation()).Format("2006-01-02")
+		subject, textBody, htmlBody := buildRenewalReminderEmail(shop, s.orderPublicBaseURL(o), o, prodID, prodName, expiresDate, couponCode, support)
 		return s.sendResendEmail(ctx, o.Email, subject, textBody, htmlBody, key)
 	}
 	if job.Channel == "merchant_bark" {

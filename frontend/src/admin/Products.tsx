@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
   Check,
+  Copy,
   FolderPlus,
   ImagePlus,
   LoaderCircle,
@@ -63,41 +64,51 @@ export const REGION_PRESETS = ["美区", "土耳其", "菲区", "日区", "港�
 
 function ProductEditor({
   product,
+  copyFrom,
   categories,
   onClose,
   onSaved,
 }: {
   product: AdminProduct | null;
+  copyFrom?: AdminProduct | null;
   categories: AdminCategory[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (created?: boolean) => void;
 }) {
-  const [name, setName] = useState(product?.name || "");
-  const [region, setRegion] = useState(product?.region || "");
+  const seed = product ?? copyFrom ?? null;
+  const isDuplicate = !product && !!copyFrom;
+  const [name, setName] = useState(
+    isDuplicate && seed ? `${seed.name}（副本）` : seed?.name || "",
+  );
+  const [region, setRegion] = useState(seed?.region || "");
   const [category, setCategory] = useState(
-    product?.category_id || categories[0]?.id || 0,
+    seed?.category_id || categories[0]?.id || 0,
   );
   const [cost, setCost] = useState(
-    product?.cost_cents == null ? "" : (product.cost_cents / 100).toFixed(2),
+    seed?.cost_cents == null ? "" : (seed.cost_cents / 100).toFixed(2),
   );
   const [price, setPrice] = useState(
-    product ? (product.price_cents / 100).toFixed(2) : "",
+    seed ? (seed.price_cents / 100).toFixed(2) : "",
   );
-  const [description, setDescription] = useState(product?.description || "");
-  const [cover, setCover] = useState(product?.cover || "");
+  const [description, setDescription] = useState(seed?.description || "");
+  const [cover, setCover] = useState(seed?.cover || "");
   const [brandPickerOpen, setBrandPickerOpen] = useState(false);
   const [brandQuery, setBrandQuery] = useState("");
   const [deliveryMode, setDeliveryMode] = useState(
-    product?.delivery_mode || "auto",
+    seed?.delivery_mode || "auto",
   );
   const [uploading, setUploading] = useState(false);
-  const [guide, setGuide] = useState(product?.redeem_guide || "");
-  const [redeemUrl, setRedeemUrl] = useState(product?.redeem_url || "");
-  const [directRedeem, setDirectRedeem] = useState(product?.direct_redeem ?? false);
-  const [redeemHint, setRedeemHint] = useState(product?.redeem_product_hint || "auto");
-  const [isNew, setIsNew] = useState(product?.is_new ?? false);
-  const [featured, setFeatured] = useState(product?.featured ?? false);
-  const [enabled, setEnabled] = useState(product?.enabled ?? true);
+  const [guide, setGuide] = useState(seed?.redeem_guide || "");
+  const [redeemUrl, setRedeemUrl] = useState(seed?.redeem_url || "");
+  const [directRedeem, setDirectRedeem] = useState(seed?.direct_redeem ?? false);
+  const [redeemHint, setRedeemHint] = useState(seed?.redeem_product_hint || "auto");
+  const [billingCycleDays, setBillingCycleDays] = useState(
+    seed?.billing_cycle_days ?? 0,
+  );
+  const [isNew, setIsNew] = useState(seed?.is_new ?? false);
+  const [featured, setFeatured] = useState(isDuplicate ? false : (seed?.featured ?? false));
+  const [enabled, setEnabled] = useState(seed?.enabled ?? true);
+  const [sort, setSort] = useState(String(seed?.sort ?? 0));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   let profit: number | null = null;
@@ -112,6 +123,10 @@ function ProductEditor({
     setBusy(true);
     setError("");
     try {
+      const parsedSort = sort.trim() === "" ? 0 : Number(sort.trim());
+      if (!Number.isSafeInteger(parsedSort) || parsedSort < -999999 || parsedSort > 999999) {
+        throw new Error("排序权重须为 -999999 到 999999 之间的整数");
+      }
       await adminApi(product ? `/products/${product.id}` : "/products", {
         method: product ? "PUT" : "POST",
         body: JSON.stringify({
@@ -127,12 +142,14 @@ function ProductEditor({
           redeem_url: redeemUrl.trim(),
           direct_redeem: deliveryMode === "auto" ? directRedeem : false,
           redeem_product_hint: deliveryMode === "auto" && directRedeem ? redeemHint : "",
+          billing_cycle_days: billingCycleDays,
           is_new: isNew,
           featured,
           enabled,
+          sort: parsedSort,
         }),
       });
-      onSaved();
+      onSaved(!product);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -162,15 +179,23 @@ function ProductEditor({
   }
   return (
     <Modal
-      title={product ? "编辑商品" : "新增商品"}
+      title={product ? "编辑商品" : isDuplicate ? "复制商品" : "新增商品"}
       onClose={() => {
         if (!busy && !uploading) onClose();
       }}
     >
       <form className="a-editor" onSubmit={save}>
-        <span className="a-eyebrow">PRODUCT & PRICING</span>
-        <h2>{product ? "编辑商品" : "添一份新好物"}</h2>
-        <p>成本与售价分开记录，利润自然清楚。</p>
+        <span className="a-eyebrow">
+          {isDuplicate ? "DUPLICATE PRODUCT" : "PRODUCT & PRICING"}
+        </span>
+        <h2>
+          {product ? "编辑商品" : isDuplicate ? "复制并创建新商品" : "添一份新好物"}
+        </h2>
+        <p>
+          {isDuplicate && copyFrom
+            ? `已继承「${copyFrom.name}」的分类、图片、价格、兑换方式与说明，按需改名或调整地区即可保存。`
+            : "成本与售价分开记录，利润自然清楚。"}
+        </p>
         {error && <Banner>{error}</Banner>}
         <Field label="商品名称">
           <input
@@ -258,6 +283,17 @@ function ProductEditor({
               placeholder="115.00"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
+            />
+          </Field>
+          <Field label="排序权重" hint="数字越小越靠前，可填负数置顶">
+            <input
+              type="number"
+              min={-999999}
+              max={999999}
+              step={1}
+              placeholder="0"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
             />
           </Field>
         </div>
@@ -460,6 +496,22 @@ function ProductEditor({
             onChange={(e) => setGuide(e.target.value)}
           />
         </Field>
+        <Field
+          label="续费提醒周期"
+          hint="开启「到期续费提醒」后，按此周期提前给老客发送续费邮件"
+        >
+          <select
+            value={billingCycleDays}
+            onChange={(e) => setBillingCycleDays(Number(e.target.value))}
+          >
+            <option value={0}>按商品名自动识别（月付 30 天 / 季付 90 天 / 年付 365 天）</option>
+            <option value={30}>固定 30 天（月付订阅）</option>
+            <option value={90}>固定 90 天（季付订阅）</option>
+            <option value={180}>固定 180 天（半年订阅）</option>
+            <option value={365}>固定 365 天（年付订阅）</option>
+            <option value={-1}>关闭此商品的续费提醒（如一次性额度/买断）</option>
+          </select>
+        </Field>
         <div className="a-product-flags">
           <label className="a-check">
             <input
@@ -501,7 +553,7 @@ function ProductEditor({
             ) : (
               <Check size={16} />
             )}
-            保存商品
+            {isDuplicate ? "保存为新商品" : "保存商品"}
           </button>
         </div>
       </form>
@@ -519,7 +571,16 @@ export default function Products({
   const q = useAllProducts();
   const c = useAdminQuery<AdminCategory[]>("/categories");
   const [search, setSearch] = useState("");
+  const [catFilter, setCatFilter] = useState<number>(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const [edit, setEdit] = useState<AdminProduct | null | undefined>(undefined);
+  const [copySource, setCopySource] = useState<AdminProduct | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchRegion, setBatchRegion] = useState("");
+  const [batchDeltaYuan, setBatchDeltaYuan] = useState("");
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [newCategory, setNewCategory] = useState("");
   const [newCategorySort, setNewCategorySort] = useState("0");
@@ -608,6 +669,79 @@ export default function Products({
     setError("");
     setEditingCategory(null);
   }
+  async function toggleEnabled(p: AdminProduct) {
+    if (togglingId !== null || !can("catalog.write")) return;
+    setTogglingId(p.id);
+    try {
+      await adminApi(`/products/${p.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: !p.enabled }),
+      });
+      q.reload();
+      notify(p.enabled ? `已下架「${p.name}」` : `已上架「${p.name}」`);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setTogglingId(null);
+    }
+  }
+  async function runBatch(
+    action: "enable" | "disable" | "set_region" | "adjust_price",
+  ) {
+    if (!selectedIds.length || batchBusy || !can("catalog.write")) return;
+    const payload: Record<string, unknown> = { ids: selectedIds, action };
+    if (action === "set_region") {
+      payload.region = batchRegion.trim();
+    } else if (action === "adjust_price") {
+      const val = Number(batchDeltaYuan.trim());
+      if (!Number.isFinite(val) || val === 0) {
+        notify("请填写非零调价金额（正数涨价，负数降价，单位元）");
+        return;
+      }
+      payload.delta_cents = Math.round(val * 100);
+    }
+    setBatchBusy(true);
+    try {
+      const res = await adminApi<{ affected: number }>("/products/batch", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setSelectedIds([]);
+      setBatchDeltaYuan("");
+      q.reload();
+      notify(`批量操作成功，共更新 ${res.affected} 件商品`);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+  const products = q.data?.list || [];
+  const memberCount = removing?.kind === "categories"
+    ? products.filter((p) => p.category_id === removing.id).length
+    : 0;
+  const searchLower = search.trim().toLowerCase();
+  const filtered = products.filter((p) => {
+    if (catFilter > 0 && p.category_id !== catFilter) return false;
+    if (!searchLower) return true;
+    return (
+      p.name.toLowerCase().includes(searchLower) ||
+      (p.region || "").toLowerCase().includes(searchLower)
+    );
+  });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedProducts = filtered.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
+  useEffect(() => {
+    setPage(1);
+  }, [search, catFilter, pageSize]);
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
   if ((q.loading && !q.data) || (c.loading && !c.data)) return <Busy />;
   if (q.error || c.error)
     return (
@@ -619,13 +753,6 @@ export default function Products({
         }}
       />
     );
-  const products = q.data?.list || [];
-  const memberCount = removing?.kind === "categories"
-    ? products.filter((p) => p.category_id === removing.id).length
-    : 0;
-  const filtered = products.filter((p) =>
-    p.name.toLowerCase().includes(search.toLowerCase()),
-  );
   const missing = products.filter((p) => p.cost_cents === null).length;
   return (
     <>
@@ -646,7 +773,10 @@ export default function Products({
         </button>
         <button
           className="a-button primary"
-          onClick={() => setEdit(null)}
+          onClick={() => {
+            setCopySource(null);
+            setEdit(null);
+          }}
           disabled={!c.data?.length || !can("catalog.write")}
         >
           <Plus size={16} />
@@ -666,24 +796,134 @@ export default function Products({
         <div className="a-list-toolbar">
           <div>
             <h2>
-              全部商品 <span className="a-count">{q.data?.total || 0}</span>
+              全部商品{" "}
+              <span className="a-count">
+                {catFilter > 0 || searchLower
+                  ? `${filtered.length} / ${q.data?.total || products.length}`
+                  : q.data?.total || products.length}
+              </span>
             </h2>
           </div>
-          <label className="a-search">
-            <Search size={16} />
-            <input
-              aria-label="搜索商品"
-              placeholder="搜索商品名称…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <div className="a-products-toolbar-controls">
+            <select
+              className="a-filter-select"
+              aria-label="按分类筛选商品"
+              value={catFilter}
+              onChange={(e) => setCatFilter(Number(e.target.value))}
+            >
+              <option value={0}>全部分类</option>
+              {c.data?.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+            <label className="a-search">
+              <Search size={16} />
+              <input
+                aria-label="搜索商品"
+                placeholder="搜索商品名或地区…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+          </div>
         </div>
-        {filtered.length ? (
+        {selectedIds.length > 0 && can("catalog.write") && (
+          <div className="a-batch-bar" role="region" aria-label="批量操作商品">
+            <span className="a-batch-count">
+              已选 <strong>{selectedIds.length}</strong> 件
+            </span>
+            <div className="a-batch-actions">
+              <button
+                type="button"
+                className="a-button"
+                disabled={batchBusy}
+                onClick={() => void runBatch("enable")}
+              >
+                批量上架
+              </button>
+              <button
+                type="button"
+                className="a-button"
+                disabled={batchBusy}
+                onClick={() => void runBatch("disable")}
+              >
+                批量下架
+              </button>
+              <div className="a-batch-inline">
+                <input
+                  maxLength={16}
+                  placeholder="地区（留空则清空）"
+                  value={batchRegion}
+                  onChange={(e) => setBatchRegion(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="a-button"
+                  disabled={batchBusy}
+                  onClick={() => void runBatch("set_region")}
+                >
+                  设地区
+                </button>
+              </div>
+              <div className="a-batch-inline">
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="加减价（如 +5 或 -10）"
+                  value={batchDeltaYuan}
+                  onChange={(e) => setBatchDeltaYuan(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="a-button"
+                  disabled={batchBusy || !batchDeltaYuan.trim()}
+                  onClick={() => void runBatch("adjust_price")}
+                >
+                  调价
+                </button>
+              </div>
+              <button
+                type="button"
+                className="a-table-button"
+                disabled={batchBusy}
+                onClick={() => setSelectedIds([])}
+              >
+                取消选择
+              </button>
+            </div>
+          </div>
+        )}
+        {pagedProducts.length ? (
           <div className="a-table-wrap">
             <table className="a-products-table">
               <thead>
                 <tr>
+                  {can("catalog.write") && (
+                    <th className="a-check-col">
+                      <input
+                        type="checkbox"
+                        aria-label="全选当前页商品"
+                        checked={
+                          pagedProducts.length > 0 &&
+                          pagedProducts.every((p) => selectedIds.includes(p.id))
+                        }
+                        onChange={(e) => {
+                          const pageIds = pagedProducts.map((p) => p.id);
+                          if (e.target.checked) {
+                            setSelectedIds((prev) =>
+                              Array.from(new Set([...prev, ...pageIds])),
+                            );
+                          } else {
+                            setSelectedIds((prev) =>
+                              prev.filter((id) => !pageIds.includes(id)),
+                            );
+                          }
+                        }}
+                      />
+                    </th>
+                  )}
                   <th>商品</th>
                   {user?.role !== "support" && <th>采购成本</th>}
                   <th>售价</th>
@@ -694,8 +934,26 @@ export default function Products({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => (
+                {pagedProducts.map((p) => (
                   <tr key={p.id}>
+                    {can("catalog.write") && (
+                      <td className="a-check-col">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${p.name}`}
+                          checked={selectedIds.includes(p.id)}
+                          onChange={(e) => {
+                            setSelectedIds((prev) =>
+                              e.target.checked
+                                ? prev.includes(p.id)
+                                  ? prev
+                                  : [...prev, p.id]
+                                : prev.filter((id) => id !== p.id),
+                            );
+                          }}
+                        />
+                      </td>
+                    )}
                     <td>
                       <div className="a-product-cell">
                         <span className="a-product-avatar">
@@ -720,6 +978,7 @@ export default function Products({
                             {c.data?.find((c) => c.id === p.category_id)
                               ?.name || "未分类"}{" "}
                             · #{p.id}
+                            {p.sort !== 0 ? ` · 权重 ${p.sort}` : ""}
                           </small>
                         </div>
                       </div>
@@ -773,10 +1032,24 @@ export default function Products({
                       )}
                     </td>
                     <td>
-                      <Status
-                        value={p.enabled ? "completed" : "disabled"}
-                        label={p.enabled ? "已上架" : "已下架"}
-                      />
+                      <button
+                        type="button"
+                        className="a-status-toggle"
+                        disabled={!can("catalog.write") || togglingId === p.id}
+                        title={p.enabled ? "点击快捷下架" : "点击快捷上架"}
+                        onClick={() => void toggleEnabled(p)}
+                      >
+                        <Status
+                          value={p.enabled ? "completed" : "disabled"}
+                          label={
+                            togglingId === p.id
+                              ? "切换中…"
+                              : p.enabled
+                                ? "已上架"
+                                : "已下架"
+                          }
+                        />
+                      </button>
                       <small>
                         {p.delivery_mode === "manual" ? "手工发货" : "自动发货"}
                         {p.direct_redeem ? " · 站内直充" : ""}
@@ -788,10 +1061,26 @@ export default function Products({
                           className="a-table-button"
                           aria-label={`编辑 ${p.name}`}
                           disabled={!can("catalog.write")}
-                          onClick={() => setEdit(p)}
+                          onClick={() => {
+                            setCopySource(null);
+                            setEdit(p);
+                          }}
                         >
                           <Pencil size={14} />
                           编辑
+                        </button>
+                        <button
+                          className="a-table-button"
+                          aria-label={`复制 ${p.name}`}
+                          title="复制此商品配置并快速创建新商品"
+                          disabled={!can("catalog.write")}
+                          onClick={() => {
+                            setCopySource(p);
+                            setEdit(null);
+                          }}
+                        >
+                          <Copy size={14} />
+                          复制
                         </button>
                         <button
                           className="a-table-button a-danger-text"
@@ -815,22 +1104,67 @@ export default function Products({
             text={search ? "试试其他名称。" : "先添加分类，再创建第一件商品。"}
           />
         )}
-        <div className="a-table-footer">
-          当前显示 {products.length} 件商品
-          <span>
-            库存由可售卡密自动计算 <ArrowRight size={12} />
-          </span>
+        <div className="a-table-footer a-products-footer">
+          <div className="a-products-footer-info">
+            <span>
+              共 {filtered.length} 件商品 · 第 {safePage} / {totalPages} 页
+            </span>
+            <span className="a-products-footer-note">
+              库存由可售卡密自动计算 <ArrowRight size={12} />
+            </span>
+          </div>
+          <div className="a-pagination">
+            <select
+              className="a-pagesize-select"
+              aria-label="每页显示条数"
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+            >
+              <option value={10}>10 条/页</option>
+              <option value={15}>15 条/页</option>
+              <option value={20}>20 条/页</option>
+              <option value={50}>50 条/页</option>
+            </select>
+            <button
+              type="button"
+              className="a-button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              className="a-button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              下一页
+            </button>
+          </div>
         </div>
       </section>
       {edit !== undefined && (
         <ProductEditor
+          key={edit ? `edit-${edit.id}` : copySource ? `copy-${copySource.id}` : "new"}
           product={edit}
+          copyFrom={copySource}
           categories={c.data || []}
-          onClose={() => setEdit(undefined)}
-          onSaved={() => {
+          onClose={() => {
             setEdit(undefined);
+            setCopySource(null);
+          }}
+          onSaved={(created) => {
+            const wasCopy = !edit && !!copySource;
+            setEdit(undefined);
+            setCopySource(null);
+            if (created) setPage(1);
             q.reload();
-            notify("商品已保存，前台下次加载即会更新");
+            notify(
+              wasCopy
+                ? "已复制并创建新商品，前台下次加载即会更新"
+                : "商品已保存，前台下次加载即会更新",
+            );
           }}
         />
       )}

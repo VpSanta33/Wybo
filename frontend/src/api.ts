@@ -768,3 +768,99 @@ export async function subscribeProductAlert(
     },
   );
 }
+
+export interface StandaloneRedeemSessionResult {
+  session_token: string;
+  already_active: boolean;
+  expires_at?: string;
+  redemption: CardRedemptionView;
+}
+
+export interface StandalonePreflightResult extends RedeemPreflightResult {
+  session_token: string;
+}
+
+export interface StandaloneRecoverResult extends RedeemRecoverResult {
+  session_token: string;
+}
+
+export interface StandaloneCaptchaCompleteResult
+  extends RedeemCaptchaCompleteResult {
+  session_token: string;
+}
+
+export async function standaloneRedeemPreview(
+  code: string,
+  sessionToken = "",
+): Promise<StandaloneRedeemSessionResult> {
+  return api<StandaloneRedeemSessionResult>("/redeem/preview", {
+    method: "POST",
+    body: JSON.stringify({ code: code.trim(), session_token: sessionToken }),
+  });
+}
+
+export async function standaloneRedeemPreflight(
+  sessionToken: string,
+  session: string,
+): Promise<StandalonePreflightResult> {
+  return api<StandalonePreflightResult>("/redeem/preflight", {
+    method: "POST",
+    body: JSON.stringify({ session_token: sessionToken, session }),
+  });
+}
+
+export async function standaloneRedeemRecover(
+  sessionToken: string,
+  preflightToken: string,
+): Promise<StandaloneRecoverResult> {
+  return api<StandaloneRecoverResult>("/redeem/recover", {
+    method: "POST",
+    body: JSON.stringify({
+      session_token: sessionToken,
+      preflight_token: preflightToken,
+      confirmed: true,
+    }),
+  });
+}
+
+export async function standaloneRedeemSubmit(
+  sessionToken: string,
+  payload: { preflightToken?: string; session?: string },
+): Promise<StandaloneRedeemSessionResult> {
+  return api<StandaloneRedeemSessionResult>("/redeem/submit", {
+    method: "POST",
+    body: JSON.stringify({
+      session_token: sessionToken,
+      preflight_token: payload.preflightToken || "",
+      session: payload.session || "",
+      authorized: true,
+    }),
+  });
+}
+
+export async function standaloneRedeemStatus(
+  sessionToken: string,
+): Promise<StandaloneRedeemSessionResult> {
+  return api<StandaloneRedeemSessionResult>("/redeem/status", {
+    method: "POST",
+    body: JSON.stringify({ session_token: sessionToken }),
+  });
+}
+
+export async function standaloneRedeemCaptchaParams(
+  sessionToken: string,
+): Promise<RedeemCaptchaParamsResult> {
+  return api<RedeemCaptchaParamsResult>("/redeem/captcha-params", {
+    method: "POST",
+    body: JSON.stringify({ session_token: sessionToken }),
+  });
+}
+
+export async function standaloneRedeemCaptchaComplete(
+  sessionToken: string,
+): Promise<StandaloneCaptchaCompleteResult> {
+  return api<StandaloneCaptchaCompleteResult>("/redeem/captcha-complete", {
+    method: "POST",
+    body: JSON.stringify({ session_token: sessionToken }),
+  });
+}

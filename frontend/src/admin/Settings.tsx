@@ -544,14 +544,20 @@ function GatewayEditor({
           ...spec.fields,
           {
             key: "fee_bps",
-            label: "手续费率（基点）",
-            hint: "100 基点 = 1%；明确为零请填写 0。留空表示未知。",
-            placeholder: "例如 290",
+            label: "商户手续费率（基点）",
+            hint:
+              gateway.code === "cyberpay" || gateway.code === "niuniupay"
+                ? "100 基点 = 1%；若收银台手续费由买家另付且商户实收 100% 订单额，填 0；若平台另扣商户费率请按实际填写，留空表示未知。"
+                : "100 基点 = 1%；明确为零请填写 0。留空表示未知。",
+            placeholder:
+              gateway.code === "cyberpay" || gateway.code === "niuniupay"
+                ? "例如 0 或 500"
+                : "例如 290",
           },
           {
             key: "fee_fixed_cents",
             label: "每笔固定手续费（分）",
-            hint: "例如 30 = ¥0.30；无固定费用请填写 0。",
+            hint: "例如 30 = ¥0.30；无固定费用可填 0 或留空（已填费率时默认按 0 计算）。",
             placeholder: "0",
           },
         ]

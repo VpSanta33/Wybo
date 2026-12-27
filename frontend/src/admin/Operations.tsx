@@ -1717,6 +1717,35 @@ export function Maintenance({ notify }: Props) {
               )}
             </QueryPanel>
           </section>
+          <section className="a-panel a-info-panel">
+            <div className="a-panel-heading">
+              <h2>异地加密容灾备份（Cloudflare R2 / S3 / 私密 Telegram）</h2>
+              <p>
+                防止单台服务器硬盘故障或误删导致订单与卡密数据丢失，原生部署脚本每天 03:20 自动调用{" "}
+                <code>wybo-backup</code>，已内置 AES-256-PBKDF2 加密与异地同步能力。
+              </p>
+            </div>
+            <div className="a-offsite-guide">
+              <ol>
+                <li>
+                  在服务器创建仅 root 可读的配置文件：
+                  <code>sudo install -m 600 deploy/backup.env.example /etc/wybo/backup.env</code>
+                </li>
+                <li>
+                  填写强加密口令 <code>BACKUP_PASSPHRASE</code>（未设口令时脚本会拒绝明文外发），再按需填写{" "}
+                  <code>BACKUP_S3_BUCKET</code> + <code>BACKUP_S3_ENDPOINT</code>（Cloudflare R2 / S3），或填写{" "}
+                  <code>BACKUP_TG_BOT_TOKEN</code> + <code>BACKUP_TG_CHAT_ID</code>（仅限私密存档频道）。
+                </li>
+                <li>
+                  执行 <code>sudo wybo-backup</code> 立即测试加密打包、完整性自检与异地上传。
+                </li>
+                <li>
+                  异地恢复解密命令：
+                  <code>openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in wybo-backup-XXXX.tar.gz.enc | tar -xzf -</code>
+                </li>
+              </ol>
+            </div>
+          </section>
         </>
       )}
       {tab === "audit" && (

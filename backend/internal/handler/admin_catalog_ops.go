@@ -23,6 +23,7 @@ func (h *Handler) AdminUpdateProduct(c *gin.Context) {
 		"price_cents": true, "original_price_cents": true, "redeem_url": true,
 		"cost_cents":   true,
 		"redeem_guide": true, "direct_redeem": true, "redeem_product_hint": true,
+		"billing_cycle_days": true,
 		"is_new": true, "featured": true,
 		"sort": true, "enabled": true,
 		"delivery_mode": true,
@@ -38,6 +39,21 @@ func (h *Handler) AdminUpdateProduct(c *gin.Context) {
 		return
 	}
 	response.OK(c, nil)
+}
+
+// AdminBatchUpdateProducts 批量更新商品（上架/下架/地区/售价/权重）
+func (h *Handler) AdminBatchUpdateProducts(c *gin.Context) {
+	var req service.BatchUpdateProductsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	affected, err := h.svc.BatchUpdateProducts(req)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"affected": affected})
 }
 
 // AdminDeleteProduct 删除商品

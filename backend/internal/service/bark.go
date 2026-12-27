@@ -19,15 +19,19 @@ import (
 const defaultBarkServer = "https://api.day.app"
 
 const (
-	barkStockout  = "stockout_bark"
-	barkTicket    = "ticket_bark"
-	barkAfterSale = "aftersale_bark"
+	barkStockout     = "stockout_bark"
+	barkTicket       = "ticket_bark"
+	barkAfterSale    = "aftersale_bark"
+	barkRedeemAlert  = "redeem_alert_bark"
+	emailRedeemAlert = "redeem_alert_email"
+	tgRedeemAlert    = "redeem_alert_tg"
 )
 
 var barkEventTitles = map[string]string{
-	barkStockout:  "商品已售罄",
-	barkTicket:    "售后工单",
-	barkAfterSale: "新售后单",
+	barkStockout:    "商品已售罄",
+	barkTicket:      "售后工单",
+	barkAfterSale:   "新售后单",
+	barkRedeemAlert: "直充通道异常告警",
 }
 
 var barkDeviceKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
@@ -122,7 +126,57 @@ func (s *Service) sendBark(ctx context.Context, title, body string) error {
 
 // TestBark uses saved settings and sends no real order or customer information.
 func (s *Service) TestBark(ctx context.Context) error {
-	return s.sendBark(ctx, s.shopName()+" · Bark 测试通知", "这是一条测试通知，Bark 连接配置已生效。\n开启推送总开关和 Bark 后，成交、售罄和售后都会通知。\n本消息不代表真实订单或收款。")
+	return s.sendBark(ctx, s.shopName()+" · Bark 测试通知", "这是一条测试通知，Bark 连接配置已生效。\n开启推送总开关和 Bark 后，成交、售罄、直充通道异常和售后都会通知。\n本消息不代表真实订单或收款。")
+}
+
+// queueMerchantRedeemFundingAlert queues deduplicated private merchant alerts (Bark, merchant email,
+// and dedicated private Telegram alert chat) when upstream CDK redemption hits a merchant balance,
+// funding authorization, or card-pool constraint. It never leaks customer credentials or card codes,
+// and never broadcasts internal alerts to the public customer Telegram channel.
+func (s *Service) queueMerchantRedeemFundingAlert(orderID uint, orderNo, productName, errorCode string, cardID uint, attemptNo int) {
+	if attemptNo <= 0 {
+		attemptNo = 1
+	}
+	eventKey := fmt.Sprintf("funding-c%d-a%d", cardID, attemptNo)
+	if cardID == 0 {
+		eventKey = fmt.Sprintf("funding-standalone-%d", attemptNo)
+	}
+	codeText := strings.TrimSpace(errorCode)
+	if codeText == "" {
+		codeText = "CHANNEL_FUNDING_OR_POOL_LIMIT"
+	}
+	name := strings.TrimSpace(productName)
+	if name == "" {
+		name = "站内直充商品"
+	}
+	orderLine := strings.TrimSpace(orderNo)
+	if orderLine == "" {
+		orderLine = "独立卡密兑换"
+	}
+	body := fmt.Sprintf("订单：%s\n商品：%s\n错误码：%s\n说明：上游代充通道提示余额、资金授权或发卡池受限。客户侧已自动展示“当前充值通道暂时繁忙”，请及时核查代充卡台余额与卡池状态。", orderLine, name, codeText)
+
+	_, _ = queueBarkEvent(s.db, barkRedeemAlert, orderID, eventKey, body)
+
+	if s.setting("order_push_enabled", "false") == "true" &&
+		s.setting("resend_enabled", "false") == "true" &&
+		strings.TrimSpace(s.setting("order_notify_email", "")) != "" {
+		_ = enqueueNotification(s.db, model.Notification{
+			OrderID:  orderID,
+			Channel:  emailRedeemAlert,
+			EventKey: eventKey,
+			Body:     body,
+		})
+	}
+
+	if strings.TrimSpace(s.setting("tg_alert_chat_id", "")) != "" &&
+		strings.TrimSpace(s.setting("tg_channel_bot_token", "")) != "" {
+		_ = enqueueNotification(s.db, model.Notification{
+			OrderID:  orderID,
+			Channel:  tgRedeemAlert,
+			EventKey: eventKey,
+			Body:     body,
+		})
+	}
 }
 
 func barkMoney(cents int64) string {

@@ -63,7 +63,7 @@ func (h *Handler) AdminDashboard(c *gin.Context) {
 // AdminOrders 订单列表
 func (h *Handler) AdminOrders(c *gin.Context) {
 	page, size := pageSize(c)
-	list, total, err := h.svc.ListOrders(c.Query("status"), page, size)
+	list, total, err := h.svc.ListOrdersFiltered(c.Query("status"), c.Query("q"), page, size)
 	if err != nil {
 		response.Error(c, 500, "查询失败")
 		return

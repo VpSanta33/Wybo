@@ -63,6 +63,8 @@ func permissionFor(method, path string) string {
 			return "orders.read"
 		}
 		return "none"
+	case strings.HasPrefix(p, "/redemptions"):
+		return "orders.read"
 	case strings.HasPrefix(p, "/tickets"):
 		return "tickets"
 	case strings.HasPrefix(p, "/cards") || p == "/batches" || p == "/stock-alerts" || p == "/auto-deliver":

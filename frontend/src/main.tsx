@@ -47,7 +47,7 @@ function Entry() {
         <StationActivate />
       </Suspense>
     );
-  if (["/", "/orders", "/guide"].includes(pathname) || isProductPath(pathname) || isGuidePath(pathname)) return <App />;
+  if (["/", "/orders", "/guide", "/redeem"].includes(pathname) || isProductPath(pathname) || isGuidePath(pathname)) return <App />;
   if (site.is_station === "true")
     return (
       <Suspense fallback={<p role="status">正在打开分站后台…</p>}>

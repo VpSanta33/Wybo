@@ -71,6 +71,12 @@ const tabs = [
       "tg_channel_chat_id",
       "tg_channel_url",
       "tg_auto_broadcast_new",
+      "tg_alert_chat_id",
+      "abandoned_reminder_enabled",
+      "abandoned_reminder_delay_minutes",
+      "renewal_reminder_enabled",
+      "renewal_reminder_lead_days",
+      "renewal_coupon_code",
     ],
   },
   {
@@ -698,6 +704,58 @@ function SettingsForm({
                     "发件邮箱",
                     "例如：泡泡铺 <orders@example.com>",
                   )}
+                  <hr className="a-divider" />
+                  {toggle(
+                    "abandoned_reminder_enabled",
+                    "未支付订单自动邮件挽回",
+                    "顾客提交含邮箱的订单后超时未付款（且距关闭仍有余量），系统自动发送一封带续付链接的温和提醒邮件。",
+                  )}
+                  {v.abandoned_reminder_enabled === "true" && (
+                    <Field
+                      label="未支付挽回延迟（分钟）"
+                      hint="建议 8–15 分钟（允许范围 3–60 分钟）。"
+                    >
+                      <input
+                        type="number"
+                        min={3}
+                        max={60}
+                        value={v.abandoned_reminder_delay_minutes || "10"}
+                        onChange={(e) =>
+                          set("abandoned_reminder_delay_minutes", e.target.value)
+                        }
+                      />
+                    </Field>
+                  )}
+                  {toggle(
+                    "renewal_reminder_enabled",
+                    "订阅到期前自动续费提醒邮件",
+                    "针对月付/季付/年付等周期型商品，在预计到期前自动给尚未复购的顾客发一封续费提醒邮件（已复购的顾客自动跳过，绝不打扰）。",
+                  )}
+                  {v.renewal_reminder_enabled === "true" && (
+                    <>
+                      <Field
+                        label="提前提醒天数"
+                        hint="默认到期前 3 天触发（允许范围 1–15 天）。"
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={15}
+                          value={v.renewal_reminder_lead_days || "3"}
+                          onChange={(e) =>
+                            set("renewal_reminder_lead_days", e.target.value)
+                          }
+                        />
+                      </Field>
+                      {input(
+                        "renewal_coupon_code",
+                        "老客续费专属优惠码（选填）",
+                        "需先在「优惠与营销」创建对应优惠码；填写后将醒目展示在续费邮件中。",
+                        "text",
+                        32,
+                      )}
+                    </>
+                  )}
                 </div>
               </section>
               <section className="a-panel a-settings-panel">
@@ -789,6 +847,13 @@ function SettingsForm({
                     "Webhook 签名密钥",
                     "留空沿用已有密钥；接收端须校验 X-Wybo-Signature。",
                     "password",
+                  )}
+                  {input(
+                    "tg_alert_chat_id",
+                    "店主私密告警 Telegram Chat ID（选填）",
+                    "填你自己的私聊数字 ID 或私密管理群 ID（复用上方 Bot Token）。仅用于上游直充余额/卡池受限等内部异常告警，绝不会发到公开客户频道。",
+                    "text",
+                    128,
                   )}
                 </div>
               </section>

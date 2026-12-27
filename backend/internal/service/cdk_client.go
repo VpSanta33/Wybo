@@ -150,14 +150,15 @@ func maskEmail(email string) string {
 
 // CDKAPIError represents a structured error from the upstream redemption service.
 type CDKAPIError struct {
-	HTTPStatus     int
-	Code           int
-	ErrorCode      string
-	ReasonCode     string
-	BlockingCode   string
-	AccountSummary json.RawMessage
-	SafeMessage    string
-	Retryable      bool
+	HTTPStatus           int
+	Code                 int
+	ErrorCode            string
+	ReasonCode           string
+	BlockingCode         string
+	AccountSummary       json.RawMessage
+	SafeMessage          string
+	Retryable            bool
+	MerchantFundingAlert bool
 }
 
 func (e *CDKAPIError) Error() string {
@@ -184,6 +185,27 @@ const customerChannelBusyMessage = "当前充值通道暂时繁忙，请稍后�
 
 func isInternalMerchantFundingMessage(raw string) bool {
 	return internalFundingPattern.MatchString(strings.TrimSpace(raw))
+}
+
+func isInternalMerchantFundingError(errorCode, raw string) bool {
+	if isInternalMerchantFundingMessage(raw) {
+		return true
+	}
+	code := strings.ToUpper(strings.TrimSpace(errorCode))
+	if code == "" {
+		return false
+	}
+	switch code {
+	case "INSUFFICIENT_BALANCE", "INSUFFICIENT_FUNDS", "OWNER_BALANCE_LOW",
+		"FUNDING_INSUFFICIENT", "FUNDING_CAP", "FUNDING_LIMIT", "FUNDING_AUTH_FAILED",
+		"CDK_FUNDING_FAILED", "NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CARD_ISSUE_FAILED":
+		return true
+	}
+	return strings.Contains(code, "FUNDING") ||
+		strings.Contains(code, "CARD_POOL") ||
+		strings.Contains(code, "INSUFFICIENT_BALANCE") ||
+		strings.Contains(code, "INSUFFICIENT_FUND") ||
+		strings.Contains(code, "NO_AVAILABLE_CARD")
 }
 
 func isCDKLockedForRetry(cdkStatus string) bool {
@@ -538,14 +560,15 @@ func (c *cdkClient) doJSON(ctx context.Context, method, path, deviceID, cookie s
 		}
 		log.Printf("[cdk] upstream error method=%s path=%s status=%d code=%s reason=%s", method, cleanPath, resp.StatusCode, effectiveCode, reasonCode)
 		return raw, nil, &env, nextCookie, resp.StatusCode, &CDKAPIError{
-			HTTPStatus:     resp.StatusCode,
-			Code:           codeNum,
-			ErrorCode:      effectiveCode,
-			ReasonCode:     reasonCode,
-			BlockingCode:   blockingCode,
-			AccountSummary: accountSummary,
-			SafeMessage:    sanitizeUpstreamMessage(effectiveCode, rawErrMsg, resp.StatusCode),
-			Retryable:      resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests,
+			HTTPStatus:           resp.StatusCode,
+			Code:                 codeNum,
+			ErrorCode:            effectiveCode,
+			ReasonCode:           reasonCode,
+			BlockingCode:         blockingCode,
+			AccountSummary:       accountSummary,
+			SafeMessage:          sanitizeUpstreamMessage(effectiveCode, rawErrMsg, resp.StatusCode),
+			Retryable:            resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests,
+			MerchantFundingAlert: isInternalMerchantFundingError(effectiveCode, rawErrMsg),
 		}
 	}
 

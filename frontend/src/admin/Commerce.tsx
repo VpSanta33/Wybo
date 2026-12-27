@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
   Users,
@@ -78,10 +79,12 @@ export function Orders({ notify }: { notify: (m: string) => void }) {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") || "";
   const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState(params.get("q") || "");
+  const [queryText, setQueryText] = useState(params.get("q") || "");
   const [detail, setDetail] = useState<string | null>(null);
   const [cleanup, setCleanup] = useState(false);
   const q = useAdminQuery<{ list: AdminOrder[]; total: number }>(
-    `/orders?status=${status}&page=${page}&size=20`,
+    `/orders?status=${encodeURIComponent(status)}&q=${encodeURIComponent(queryText)}&page=${page}&size=20`,
   );
   return (
     <>
@@ -101,14 +104,44 @@ export function Orders({ notify }: { notify: (m: string) => void }) {
           <h2>
             全部订单 <span className="a-count">{q.data?.total || 0}</span>
           </h2>
-          <select
-            aria-label="订单状态"
-            value={status}
-            onChange={(e) => {
-              setPage(1);
-              setParams(e.target.value ? { status: e.target.value } : {});
-            }}
-          >
+          <div className="a-products-toolbar-controls">
+            <form
+              className="a-order-search-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPage(1);
+                setQueryText(searchInput.trim());
+              }}
+            >
+              <label className="a-search">
+                <Search size={16} />
+                <input
+                  aria-label="搜索订单号、邮箱或卡密"
+                  placeholder="搜索单号、邮箱或卡密反查…"
+                  value={searchInput}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSearchInput(v);
+                    if (!v.trim() && queryText) {
+                      setPage(1);
+                      setQueryText("");
+                    }
+                  }}
+                />
+              </label>
+              <button type="submit" className="a-button">
+                查询
+              </button>
+            </form>
+            <select
+              className="a-filter-select"
+              aria-label="订单状态"
+              value={status}
+              onChange={(e) => {
+                setPage(1);
+                setParams(e.target.value ? { status: e.target.value } : {});
+              }}
+            >
             <option value="">所有状态</option>
             {Object.entries({
               pending: "待付款",
@@ -123,6 +156,7 @@ export function Orders({ notify }: { notify: (m: string) => void }) {
               </option>
             ))}
           </select>
+          </div>
         </div>
         {q.loading ? (
           <Busy />

@@ -75,6 +75,7 @@ type Product struct {
 	RedeemGuide        string     `gorm:"type:text" json:"redeem_guide"`
 	DirectRedeem       bool       `gorm:"not null;default:false" json:"direct_redeem"`
 	RedeemProductHint  string     `gorm:"size:32" json:"redeem_product_hint"`
+	BillingCycleDays   int        `gorm:"not null;default:0" json:"billing_cycle_days"` // 0=按商品名自动识别, -1=关闭续费提醒, >0=固定周期天数
 	IsNew              bool       `gorm:"not null;default:false" json:"is_new"`
 	Featured           bool       `gorm:"not null;default:false" json:"featured"`
 	Stock              int        `gorm:"default:0" json:"stock"` // 冗余：= available 卡密数
@@ -154,8 +155,10 @@ type Order struct {
 	Email           string     `gorm:"size:128" json:"email"`
 	CouponID        *uint      `json:"coupon_id"`
 	PayMethod            string     `gorm:"size:32" json:"pay_method"`
-	PaidAt               *time.Time `gorm:"index" json:"paid_at"`
-	RedeemReminderSentAt *time.Time `gorm:"index" json:"redeem_reminder_sent_at"`
+	PaidAt                  *time.Time `gorm:"index" json:"paid_at"`
+	RedeemReminderSentAt    *time.Time `gorm:"index" json:"redeem_reminder_sent_at"`
+	AbandonedReminderSentAt *time.Time `gorm:"index" json:"abandoned_reminder_sent_at"`
+	RenewalReminderSentAt   *time.Time `gorm:"index" json:"renewal_reminder_sent_at"`
 	ExpiredAt            time.Time  `gorm:"index" json:"expired_at"` // 超时关闭时间
 	CleanedAt       *time.Time `gorm:"index" json:"-"`          // 后台清理时间，保留查单与迟到支付处理
 	CreatedAt       time.Time  `gorm:"index" json:"created_at"`
