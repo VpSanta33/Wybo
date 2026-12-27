@@ -90,6 +90,81 @@ function formatRelativeSaleTime(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+function splitPlanTitleAndTag(rawName: string): {
+  title: string;
+  tag: string;
+} {
+  const name = compactPlanName(rawName);
+  const match = name.match(/^(.*?)\s*[（(]([^（）()]{1,12})[）)]\s*$/);
+  if (match && match[1].trim()) {
+    return { title: match[1].trim(), tag: match[2].trim() };
+  }
+  return { title: name, tag: "" };
+}
+
+const REGION_MATCHERS: { label: string; re: RegExp }[] = [
+  { label: "美区", re: /美区|美国|US\b/i },
+  { label: "土耳其", re: /土耳其|土区/i },
+  { label: "菲区", re: /菲区|菲律宾|PH\b/i },
+  { label: "日区", re: /日区|日本|JP\b/i },
+  { label: "尼区", re: /尼日利亚|尼区/i },
+  { label: "印区", re: /印度|印区/i },
+  { label: "港区", re: /香港|港区|HK\b/i },
+  { label: "英区", re: /英国|英区|UK\b/i },
+  { label: "欧区", re: /欧洲|欧区|EU\b/i },
+  { label: "智利", re: /智利/i },
+  { label: "埃及", re: /埃及/i },
+];
+
+const KIND_MATCHERS: { label: string; re: RegExp }[] = [
+  { label: "额度包", re: /额度|codex|credit|点数/i },
+  { label: "成品号", re: /成品号|独享号|账号/i },
+  { label: "续费", re: /续费|绑卡/i },
+  { label: "年付", re: /年付|年度|1年|一年/i },
+  { label: "月付", re: /月付|月度|1个月|一个月/i },
+];
+
+function buildTierGrouping(products: Product[]): {
+  groups: { key: string; label: string; count: number }[];
+  getGroup: (p: Product) => string;
+} {
+  if (products.length < 5) {
+    return { groups: [], getGroup: () => "" };
+  }
+  const tryMatchers = (matchers: { label: string; re: RegExp }[]) => {
+    const counts = new Map<string, number>();
+    const map = new Map<number, string>();
+    for (const p of products) {
+      const hit = matchers.find((m) => m.re.test(p.name));
+      const key = hit ? hit.label : "其他";
+      map.set(p.id, key);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const namedCount = [...counts.keys()].filter((k) => k !== "其他").length;
+    if (namedCount < 2) return null;
+    const ordered: { key: string; label: string; count: number }[] = [
+      { key: "all", label: "全部", count: products.length },
+    ];
+    for (const m of matchers) {
+      const c = counts.get(m.label);
+      if (c) ordered.push({ key: m.label, label: m.label, count: c });
+    }
+    const otherCount = counts.get("其他");
+    if (otherCount) {
+      ordered.push({ key: "其他", label: "其他", count: otherCount });
+    }
+    return {
+      groups: ordered,
+      getGroup: (p: Product) => map.get(p.id) || "其他",
+    };
+  };
+
+  return (
+    tryMatchers(REGION_MATCHERS) ??
+    tryMatchers(KIND_MATCHERS) ?? { groups: [], getGroup: () => "" }
+  );
+}
+
 const MONO_BRAND_IDS = new Set([
   "chatgpt",
   "grok",
@@ -251,6 +326,7 @@ export default function Storefront({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeCategoryId, setActiveCategoryId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [tierGroupFilter, setTierGroupFilter] = useState<string>("all");
   const [checkoutStep, setCheckoutStep] = useState<
     "form" | "review" | "result"
   >("form");
@@ -294,13 +370,6 @@ export default function Storefront({
   const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
   const [saleIdx, setSaleIdx] = useState(0);
   const [salePaused, setSalePaused] = useState(false);
-  const [saleDismissed, setSaleDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem("popo-live-sales-dismissed") === "1";
-    } catch {
-      return false;
-    }
-  });
   const resultRef = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -478,7 +547,7 @@ export default function Storefront({
   }, [searchOpen]);
 
   useEffect(() => {
-    if (paused || saleDismissed) return;
+    if (paused) return;
     let alive = true;
     const loadSales = () => {
       void fetchRecentSales()
@@ -493,31 +562,16 @@ export default function Storefront({
       alive = false;
       window.clearInterval(refreshId);
     };
-  }, [paused, saleDismissed]);
+  }, [paused]);
 
   useEffect(() => {
-    if (
-      recentSales.length <= 1 ||
-      salePaused ||
-      saleDismissed ||
-      drawerOpen ||
-      searchOpen
-    )
+    if (recentSales.length <= 1 || salePaused || drawerOpen || searchOpen)
       return;
     const id = window.setInterval(() => {
       setSaleIdx((i) => (i + 1) % recentSales.length);
-    }, 5500);
+    }, 5000);
     return () => window.clearInterval(id);
-  }, [recentSales.length, salePaused, saleDismissed, drawerOpen, searchOpen]);
-
-  function dismissLiveSales() {
-    setSaleDismissed(true);
-    try {
-      sessionStorage.setItem("popo-live-sales-dismissed", "1");
-    } catch {
-      // ignore storage errors
-    }
-  }
+  }, [recentSales.length, salePaused, drawerOpen, searchOpen]);
 
   function openDrawerFor(categoryId: number, productId?: number) {
     const list = productsByCategory.get(categoryId) ?? [];
@@ -526,6 +580,7 @@ export default function Storefront({
       pickBestProduct(list);
     setActiveCategoryId(categoryId);
     setSelectedId(target?.id ?? null);
+    setTierGroupFilter("all");
     setQuantity(1);
     setError("");
     setOrder(null);
@@ -704,6 +759,29 @@ export default function Storefront({
       })
       .slice(0, 18);
   }, [catalog, categories, searchQuery]);
+
+  const hasManyTiers = activeCategoryProducts.length >= 5;
+  const tierGrouping = useMemo(
+    () => buildTierGrouping(activeCategoryProducts),
+    [activeCategoryProducts],
+  );
+  const displayedTierProducts = useMemo(() => {
+    const base =
+      tierGroupFilter === "all" || tierGrouping.groups.length === 0
+        ? activeCategoryProducts
+        : activeCategoryProducts.filter(
+            (p) => tierGrouping.getGroup(p) === tierGroupFilter,
+          );
+    if (!hasManyTiers) return base;
+    // For multi-tier categories, present a clean low-to-high price ladder (pending items last)
+    return [...base].sort((a, b) => {
+      const aPend = pricePending(a) ? 1 : 0;
+      const bPend = pricePending(b) ? 1 : 0;
+      if (aPend !== bPend) return aPend - bPend;
+      if (a.price_cents !== b.price_cents) return a.price_cents - b.price_cents;
+      return a.id - b.id;
+    });
+  }, [activeCategoryProducts, hasManyTiers, tierGroupFilter, tierGrouping]);
 
   // Shared checkout body (used in Slide-Over Drawer on "/" and in Checkout Card on "/p/:id")
   function renderCheckoutContent(inDrawer: boolean) {
@@ -926,17 +1004,48 @@ export default function Storefront({
           style={{ display: "flex", flexDirection: "column", gap: 16 }}
         >
         {inDrawer && activeCategoryProducts.length > 1 && (
-          <fieldset className="b-tier-fieldset">
+          <fieldset
+            className={`b-tier-fieldset${hasManyTiers ? " is-mobile-only" : ""}`}
+          >
             <legend>
               <span>选择档位</span>
-              <small>{activeCategoryProducts.length} 个规格</small>
+              <small>
+                {tierGroupFilter !== "all" && tierGrouping.groups.length > 0
+                  ? `${displayedTierProducts.length} / ${activeCategoryProducts.length} 个规格`
+                  : `${activeCategoryProducts.length} 个规格`}
+              </small>
             </legend>
-            <div className="b-tier-list">
-              {activeCategoryProducts.map((p) => {
+            {tierGrouping.groups.length > 0 && (
+              <div
+                className="popo-tier-filters"
+                role="tablist"
+                aria-label="按地区或类型筛选规格"
+              >
+                {tierGrouping.groups.map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={tierGroupFilter === g.key}
+                    className={`popo-tier-pill${tierGroupFilter === g.key ? " is-active" : ""}`}
+                    onClick={() => setTierGroupFilter(g.key)}
+                  >
+                    <span>{g.label}</span>
+                    <em>{g.count}</em>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              className={`b-tier-list${hasManyTiers ? " is-compact-scroll" : ""}`}
+            >
+              {displayedTierProducts.map((p) => {
                 const isSel = p.id === product.id;
                 const isPend = pricePending(p);
                 const isOut =
                   !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
+                const { title: cleanTitle, tag: planTag } =
+                  splitPlanTitleAndTag(p.name);
                 return (
                   <label
                     className={`b-tier-opt ${isSel ? "is-selected" : ""} ${isOut ? "is-unavailable" : ""} ${isPend ? "is-pending" : ""}`}
@@ -952,7 +1061,10 @@ export default function Storefront({
                     />
                     <div className="b-tier-top">
                       <span className="b-tier-name" title={p.name}>
-                        {compactPlanName(p.name)}
+                        <span>{cleanTitle}</span>
+                        {planTag && (
+                          <span className="popo-tier-tag">{planTag}</span>
+                        )}
                       </span>
                       <span className="b-tier-check" aria-hidden="true">
                         {isSel && <Check size={11} strokeWidth={3} />}
@@ -1732,7 +1844,79 @@ export default function Storefront({
         </div>
       )}
 
-      <SupportContacts placement="storefront" />
+      <SupportContacts
+        placement="storefront"
+        middleSlot={
+          !paused && recentSales.length > 0
+            ? (() => {
+                const currentSale = recentSales[saleIdx % recentSales.length];
+                if (!currentSale) return null;
+                const matchedProd = catalog?.products.find(
+                  (p) => p.id === currentSale.product_id,
+                );
+                const aura = brandAura(
+                  currentSale.product_name,
+                  saleIdx,
+                  matchedProd?.cover,
+                );
+                return (
+                  <button
+                    type="button"
+                    className="popo-inline-sale"
+                    aria-label="实时成交动态"
+                    aria-live="polite"
+                    onMouseEnter={() => setSalePaused(true)}
+                    onMouseLeave={() => setSalePaused(false)}
+                    onFocus={() => setSalePaused(true)}
+                    onBlur={() => setSalePaused(false)}
+                    onClick={() => {
+                      if (matchedProd) {
+                        openDrawerFor(matchedProd.category_id, matchedProd.id);
+                      } else {
+                        navigate(`/p/${currentSale.product_id}`);
+                      }
+                    }}
+                  >
+                    <span className="popo-inline-sale-tag">
+                      <i aria-hidden="true" />
+                      实时成交
+                    </span>
+                    <span
+                      className="popo-inline-sale-track"
+                      key={`${currentSale.buyer}-${currentSale.product_id}-${currentSale.paid_at}`}
+                    >
+                      <span
+                        className="popo-inline-sale-ico"
+                        style={{ background: aura.coverBg }}
+                      >
+                        <BoutiqueEmblem
+                          name={currentSale.product_name}
+                          cover={matchedProd?.cover}
+                          size={15}
+                        />
+                      </span>
+                      <span className="popo-inline-sale-text">
+                        <span className="popo-inline-sale-buyer">
+                          {currentSale.buyer}
+                        </span>
+                        <span className="popo-inline-sale-verb">购买了</span>
+                        <strong>
+                          {currentSale.product_name}
+                          {currentSale.quantity > 1
+                            ? ` ×${currentSale.quantity}`
+                            : ""}
+                        </strong>
+                      </span>
+                      <span className="popo-inline-sale-time">
+                        {formatRelativeSaleTime(currentSale.paid_at)}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })()
+            : undefined
+        }
+      />
 
       {!catalog ? (
         <section className="store-loading" role="status">
@@ -2230,17 +2414,23 @@ export default function Storefront({
               }}
             >
               <div
-                className="popo-split-modal"
+                className={`popo-split-modal${hasManyTiers ? " is-multi-tier" : ""}`}
                 role="dialog"
                 aria-modal="true"
                 aria-label={`${product.name} 快捷选购与结算`}
               >
-                {/* Left Live Physical Pass Preview Rail */}
-                <aside className="popo-modal-rail">
-                  <div>
-                    <div className="popo-rail-eyebrow">LIVE EDITION PREVIEW</div>
+                {/* Left Live Physical Pass Preview Rail (+ Variant Selector when >= 5 tiers) */}
+                <aside
+                  className={`popo-modal-rail${hasManyTiers ? " is-multi-tier" : ""}`}
+                >
+                  <div className="popo-rail-top">
+                    {!hasManyTiers && (
+                      <div className="popo-rail-eyebrow">
+                        LIVE EDITION PREVIEW
+                      </div>
+                    )}
                     <div
-                      className="popo-rail-pass"
+                      className={`popo-rail-pass${hasManyTiers ? " is-compact" : ""}`}
                       style={{ background: aura.passBg }}
                     >
                       {brand && !product.cover && (
@@ -2285,29 +2475,139 @@ export default function Storefront({
                     </div>
                   </div>
 
+                  {hasManyTiers && (
+                    <div
+                      className="popo-rail-tiers"
+                      aria-label="选择商品档位"
+                    >
+                      <div className="popo-rail-tiers-head">
+                        <span>选择档位</span>
+                        <small>
+                          {tierGroupFilter !== "all" &&
+                          tierGrouping.groups.length > 0
+                            ? `${displayedTierProducts.length} / ${activeCategoryProducts.length} 个规格`
+                            : `${activeCategoryProducts.length} 个规格`}
+                        </small>
+                      </div>
+                      {tierGrouping.groups.length > 0 && (
+                        <div
+                          className="popo-tier-filters"
+                          role="tablist"
+                          aria-label="按地区或类型筛选规格"
+                        >
+                          {tierGrouping.groups.map((g) => (
+                            <button
+                              key={g.key}
+                              type="button"
+                              role="tab"
+                              aria-selected={tierGroupFilter === g.key}
+                              className={`popo-tier-pill${tierGroupFilter === g.key ? " is-active" : ""}`}
+                              onClick={() => setTierGroupFilter(g.key)}
+                            >
+                              <span>{g.label}</span>
+                              <em>{g.count}</em>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="popo-rail-tier-list" role="radiogroup">
+                        {displayedTierProducts.map((p) => {
+                          const isSel = p.id === product.id;
+                          const isPend = pricePending(p);
+                          const isOut =
+                            !isPend &&
+                            p.delivery_mode !== "manual" &&
+                            p.stock <= 0;
+                          const { title: cleanTitle, tag: planTag } =
+                            splitPlanTitleAndTag(p.name);
+                          return (
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={isSel}
+                              key={p.id}
+                              disabled={isOut || busy}
+                              className={`popo-rail-tier-item${isSel ? " is-selected" : ""}${isOut ? " is-unavailable" : ""}${isPend ? " is-pending" : ""}`}
+                              onClick={() => {
+                                chooseProduct(p);
+                                if (checkoutStep !== "form") {
+                                  setCheckoutStep("form");
+                                  setOrder(null);
+                                  setError("");
+                                }
+                              }}
+                              title={p.name}
+                            >
+                              <div className="popo-rail-tier-row">
+                                <span className="popo-rail-tier-name">
+                                  <span>{cleanTitle}</span>
+                                  {planTag && (
+                                    <span className="popo-tier-tag">
+                                      {planTag}
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className="b-tier-check"
+                                  aria-hidden="true"
+                                >
+                                  {isSel && (
+                                    <Check size={11} strokeWidth={3} />
+                                  )}
+                                </span>
+                              </div>
+                              <div className="popo-rail-tier-foot">
+                                <span className="popo-rail-tier-stock">
+                                  {isPend
+                                    ? "即将上架"
+                                    : isOut
+                                      ? "暂时售罄"
+                                      : p.delivery_mode === "manual"
+                                        ? "手工发货"
+                                        : `库存 ${p.stock}`}
+                                </span>
+                                <strong
+                                  className={`popo-rail-tier-price${isPend || isOut ? " is-muted" : ""}`}
+                                >
+                                  {isPend
+                                    ? "待定价"
+                                    : isOut
+                                      ? "补货中"
+                                      : `¥${money(p.price_cents)}`}
+                                </strong>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="popo-rail-bottom">
-                    <ul className="popo-rail-checks">
-                      <li>
-                        <i>✓</i>
-                        {product.delivery_mode === "manual"
-                          ? "付款后店主按序人工交付"
-                          : "付款成功自动秒发卡密"}
-                      </li>
-                      <li>
-                        <i>✓</i>
-                        {product.direct_redeem
-                          ? /gemini/i.test(product.name)
-                            ? "付款后附配套插件，一键取 Cookie 直充"
-                            : "弹窗内 4 步直充，免复制卡密"
-                          : "免登录凭邮箱随时查单"}
-                      </li>
-                      <li>
-                        <i>✓</i>
-                        {product.direct_redeem
-                          ? "凭据零落库，安全可控"
-                          : "附清晰兑换指引与订单售后"}
-                      </li>
-                    </ul>
+                    {!hasManyTiers && (
+                      <ul className="popo-rail-checks">
+                        <li>
+                          <i>✓</i>
+                          {product.delivery_mode === "manual"
+                            ? "付款后店主按序人工交付"
+                            : "付款成功自动秒发卡密"}
+                        </li>
+                        <li>
+                          <i>✓</i>
+                          {product.direct_redeem
+                            ? /gemini/i.test(product.name)
+                              ? "付款后附配套插件，一键取 Cookie 直充"
+                              : "弹窗内 4 步直充，免复制卡密"
+                            : "免登录凭邮箱随时查单"}
+                        </li>
+                        <li>
+                          <i>✓</i>
+                          {product.direct_redeem
+                            ? "凭据零落库，安全可控"
+                            : "附清晰兑换指引与订单售后"}
+                        </li>
+                      </ul>
+                    )}
                     <Link
                       to={`/p/${product.id}`}
                       className="popo-rail-permalink"
@@ -2406,88 +2706,6 @@ export default function Storefront({
           return typeof document !== "undefined"
             ? createPortal(modalNode, document.body)
             : modalNode;
-        })()}
-
-      {/* ============ LIVE MASKED RECENT SALES TOAST ============ */}
-      {!paused &&
-        !saleDismissed &&
-        !drawerOpen &&
-        !searchOpen &&
-        recentSales.length > 0 &&
-        (() => {
-          const currentSale = recentSales[saleIdx % recentSales.length];
-          if (!currentSale) return null;
-          const matchedProd = catalog?.products.find(
-            (p) => p.id === currentSale.product_id,
-          );
-          const aura = brandAura(
-            currentSale.product_name,
-            saleIdx,
-            matchedProd?.cover,
-          );
-          return (
-            <aside
-              className="popo-live-sale"
-              aria-label="实时成交动态"
-              aria-live="polite"
-              onMouseEnter={() => setSalePaused(true)}
-              onMouseLeave={() => setSalePaused(false)}
-              onFocus={() => setSalePaused(true)}
-              onBlur={() => setSalePaused(false)}
-            >
-              <button
-                type="button"
-                className="popo-live-sale-main"
-                key={`${currentSale.buyer}-${currentSale.product_id}-${currentSale.paid_at}`}
-                onClick={() => {
-                  if (matchedProd && !detail) {
-                    openDrawerFor(matchedProd.category_id, matchedProd.id);
-                  } else {
-                    navigate(`/p/${currentSale.product_id}`);
-                  }
-                }}
-              >
-                <span
-                  className="popo-live-sale-ico"
-                  style={{ background: aura.coverBg }}
-                >
-                  <BoutiqueEmblem
-                    name={currentSale.product_name}
-                    cover={matchedProd?.cover}
-                    size={20}
-                  />
-                  <span className="popo-live-sale-dot" aria-hidden="true" />
-                </span>
-                <span className="popo-live-sale-copy">
-                  <span className="popo-live-sale-top">
-                    <span className="popo-live-sale-buyer">
-                      {currentSale.buyer}
-                    </span>
-                    <span className="popo-live-sale-time">
-                      {formatRelativeSaleTime(currentSale.paid_at)}
-                    </span>
-                  </span>
-                  <span className="popo-live-sale-desc">
-                    购买了{" "}
-                    <strong>
-                      {currentSale.product_name}
-                      {currentSale.quantity > 1
-                        ? ` ×${currentSale.quantity}`
-                        : ""}
-                    </strong>
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="popo-live-sale-close"
-                onClick={dismissLiveSales}
-                aria-label="关闭实时成交提示"
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
-            </aside>
-          );
         })()}
 
       {/* ============ COMMAND-K SEARCH MODAL ============ */}

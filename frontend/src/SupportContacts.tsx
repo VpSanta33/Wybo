@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, Copy, Headphones } from "lucide-react";
 import { useSite } from "./Site";
 
@@ -24,7 +24,13 @@ export function ContactButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function SupportContacts({ placement }: { placement: "storefront" | "dialog" | "payment" }) {
+export function SupportContacts({
+  placement,
+  middleSlot,
+}: {
+  placement: "storefront" | "dialog" | "payment";
+  middleSlot?: ReactNode;
+}) {
   const { site } = useSite();
   const [feedback, setFeedback] = useState("");
   const channels = supportChannels.filter(({ key }) => site[key]?.trim());
@@ -36,6 +42,16 @@ export function SupportContacts({ placement }: { placement: "storefront" | "dial
   }, [feedback]);
 
   if (!channels.length && !note) {
+    if (placement === "storefront" && middleSlot) {
+      return (
+        <section
+          className="container support-strip is-sales-only"
+          aria-label="实时成交动态"
+        >
+          {middleSlot}
+        </section>
+      );
+    }
     return placement === "dialog" ? (
       <p className="muted">店主暂未公布客服联系方式。你可以查询订单或查看购买指南。</p>
     ) : null;
@@ -107,6 +123,7 @@ export function SupportContacts({ placement }: { placement: "storefront" | "dial
     return (
       <section className="container support-strip" aria-label="店铺客服">
         <h2><Headphones size={19} aria-hidden="true" />店铺客服</h2>
+        {middleSlot && <div className="support-strip-middle">{middleSlot}</div>}
         {content}
       </section>
     );
