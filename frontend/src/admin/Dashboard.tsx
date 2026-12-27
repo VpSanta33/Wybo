@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import {
   ArrowDownToLine,
   ArrowRight,
+  Banknote,
   ChartNoAxesCombined,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Eye,
   ShoppingBag,
@@ -87,40 +90,83 @@ export function RecentOrders({ orders }: { orders: AdminOrder[] }) {
     </div>
   );
 }
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function formatDayWeekday(dateStr: string): string {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return "";
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return WEEKDAYS[dt.getUTCDay()] ?? "";
+}
+
 export default function Dashboard({ base }: { base: string }) {
   const [days, setDays] = useState(7);
   const [chart, setChart] = useState<"sales" | "traffic">("sales");
+  const [showAllDays, setShowAllDays] = useState(false);
   const q = useAdminQuery<DashboardData>(`/dashboard?days=${days}`);
   if (q.loading && !q.data) return <Busy />;
   if (q.error) return <QueryError error={q.error} reload={q.reload} />;
   const d = q.data!;
+  const dailyDesc = [...d.daily].reverse();
+  const yesterday = dailyDesc.length > 1 ? dailyDesc[1] : undefined;
+  const avgDailyRevenueCents = d.daily.length
+    ? Math.round(d.revenue_cents / d.daily.length)
+    : 0;
+  const peakDay = d.daily.reduce(
+    (best, cur) => (cur.revenue_cents > best.revenue_cents ? cur : best),
+    d.today,
+  );
+  const maxDailyRevenue = Math.max(
+    ...d.daily.map((x) => x.revenue_cents),
+    1,
+  );
+  const todayVsYesterdayDiff =
+    yesterday != null ? d.today.revenue_cents - yesterday.revenue_cents : null;
+  const visibleDaily = showAllDays ? dailyDesc : dailyDesc.slice(0, 7);
+
   const metrics = [
     {
-      label: "成交收入",
+      label: "今日营业额",
+      value: yuan(d.today.revenue_cents),
+      icon: Banknote,
+      meta: `今日 ${d.today.paid_orders} 笔成交 · 昨日 ${yuan(yesterday?.revenue_cents ?? 0)}`,
+      color: "blue",
+      featured: true,
+      badge: "今日实时",
+      delta:
+        todayVsYesterdayDiff != null && (yesterday?.revenue_cents ?? 0) > 0
+          ? {
+              positive: todayVsYesterdayDiff >= 0,
+              text: `${todayVsYesterdayDiff >= 0 ? "+" : "−"}${yuan(Math.abs(todayVsYesterdayDiff))}`,
+            }
+          : null,
+    },
+    {
+      label: `近 ${d.days} 天营业额`,
       value: yuan(d.revenue_cents),
       icon: Wallet,
-      meta: `今日 ${yuan(d.today.revenue_cents)}`,
+      meta: `日均营业额 ${yuan(avgDailyRevenueCents)}`,
       color: "blue",
     },
     {
       label: "经营净利润",
       value: yuan(d.net_profit_cents),
       icon: Coins,
-      meta: `手续费 ${yuan(d.fee_cents)} · 佣金 ${yuan(d.commission_cents)}`,
+      meta: `今日净利 ${yuan(d.today.net_profit_cents)} · 手续费 ${yuan(d.fee_cents)}`,
       color: "green",
     },
     {
       label: "成交订单",
       value: number(d.paid_orders),
       icon: ShoppingBag,
-      meta: `今日 ${d.today.paid_orders} 笔成交`,
+      meta: `今日 ${d.today.paid_orders} 笔 · 昨日 ${yesterday?.paid_orders ?? 0} 笔`,
       color: "violet",
     },
     {
       label: "日访客累计 · UV",
       value: number(d.uv),
       icon: Eye,
-      meta: `浏览量 ${number(d.pv)} 次 · PV`,
+      meta: `今日 ${number(d.today.uv)} UV · 浏览 ${number(d.pv)} PV`,
       color: "amber",
     },
   ];
@@ -183,11 +229,17 @@ export default function Dashboard({ base }: { base: string }) {
           <Link to={base + "/reports"}>查看财务月报</Link>
         </Banner>
       )}
-      <div className="a-metrics">
+      <div className="a-metrics a-metrics-5">
         {metrics.map((m) => (
-          <article className="a-metric" key={m.label}>
+          <article
+            className={`a-metric${m.featured ? " a-metric-today" : ""}`}
+            key={m.label}
+          >
             <div>
-              <span>{m.label}</span>
+              <span className="a-metric-label">
+                {m.label}
+                {m.badge && <em className="a-today-pill">{m.badge}</em>}
+              </span>
               <i className={`a-icon-${m.color}`}>
                 <m.icon size={18} />
               </i>
@@ -201,7 +253,18 @@ export default function Dashboard({ base }: { base: string }) {
             >
               {m.value}
             </strong>
-            <small>{m.meta}</small>
+            <small className="a-metric-meta">
+              <span>{m.meta}</span>
+              {m.delta && (
+                <em
+                  className={
+                    m.delta.positive ? "a-delta is-up" : "a-delta is-down"
+                  }
+                >
+                  较昨日 {m.delta.text}
+                </em>
+              )}
+            </small>
           </article>
         ))}
       </div>
@@ -435,6 +498,142 @@ export default function Dashboard({ base }: { base: string }) {
           </div>
         </section>
       </div>
+      <section className="a-panel a-daily-panel">
+        <div className="a-panel-heading">
+          <div>
+            <h2>
+              <CalendarDays size={18} />
+              每日营业额
+            </h2>
+            <p>按北京时间（UTC+8）逐日汇总营业额、净利润、成交笔数与访客</p>
+          </div>
+          <div className="a-daily-summary">
+            <span className="is-today">
+              今日 <b>{yuan(d.today.revenue_cents)}</b>
+            </span>
+            {yesterday && (
+              <span>
+                昨日 <b>{yuan(yesterday.revenue_cents)}</b>
+              </span>
+            )}
+            <span>
+              日均 <b>{yuan(avgDailyRevenueCents)}</b>
+            </span>
+            {peakDay.revenue_cents > 0 && (
+              <span>
+                峰值 <b>{yuan(peakDay.revenue_cents)}</b>
+                <small>{peakDay.date.slice(5).replace("-", "/")}</small>
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="a-table-wrap">
+          <table className="a-daily-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>每日营业额</th>
+                <th>经营净利润</th>
+                <th>成交笔数</th>
+                <th>访客 UV / 浏览 PV</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleDaily.map((day, idx) => {
+                const isToday = day.date === d.today.date;
+                const isYesterday = yesterday && day.date === yesterday.date;
+                const ratio =
+                  day.revenue_cents > 0
+                    ? Math.max(
+                        4,
+                        Math.round((day.revenue_cents / maxDailyRevenue) * 100),
+                      )
+                    : 0;
+                return (
+                  <tr
+                    key={day.date}
+                    className={isToday ? "is-today-row" : undefined}
+                  >
+                    <td>
+                      <div className="a-daily-date">
+                        <strong>{day.date}</strong>
+                        <span className="a-daily-weekday">
+                          {formatDayWeekday(day.date)}
+                        </span>
+                        {isToday && (
+                          <span className="a-day-badge is-today">今日</span>
+                        )}
+                        {!isToday && isYesterday && idx === 1 && (
+                          <span className="a-day-badge">昨日</span>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="a-daily-rev-cell">
+                        <strong
+                          className={
+                            day.revenue_cents > 0
+                              ? "a-daily-rev-val"
+                              : "a-daily-rev-zero"
+                          }
+                        >
+                          {yuan(day.revenue_cents)}
+                        </strong>
+                        <span className="a-daily-bar" aria-hidden="true">
+                          <i style={{ width: `${ratio}%` }} />
+                        </span>
+                      </div>
+                    </td>
+                    <td
+                      className={
+                        day.net_profit_cents > 0
+                          ? "a-profit"
+                          : day.net_profit_cents < 0
+                            ? "a-negative"
+                            : "a-daily-muted"
+                      }
+                    >
+                      {yuan(day.net_profit_cents)}
+                    </td>
+                    <td>
+                      <span
+                        className={
+                          day.paid_orders > 0 ? "a-daily-orders" : "a-daily-muted"
+                        }
+                      >
+                        {number(day.paid_orders)} 笔
+                      </span>
+                    </td>
+                    <td className="a-daily-muted">
+                      {number(day.uv)} / {number(day.pv)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {dailyDesc.length > 7 && (
+          <div className="a-daily-footer">
+            <button
+              type="button"
+              className="a-daily-toggle"
+              onClick={() => setShowAllDays((v) => !v)}
+            >
+              {showAllDays ? (
+                <>
+                  收起明细 <ChevronUp size={15} />
+                </>
+              ) : (
+                <>
+                  展开全部 {dailyDesc.length} 天每日营业额{" "}
+                  <ChevronDown size={15} />
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </section>
       <div className="a-bottom-grid">
         <section className="a-panel">
           <div className="a-panel-heading">
