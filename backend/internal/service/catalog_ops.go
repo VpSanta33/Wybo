@@ -104,7 +104,7 @@ func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
 			return errors.New("商品名称需要 1–128 字节")
 		}
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if v, ok := updates["category_id"]; ok {
 			if err := lockProductCategory(tx, v); err != nil {
 				return err
@@ -130,6 +130,10 @@ func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
 		}
 		return tx.Model(&p).Updates(updates).Error
 	})
+	if err == nil {
+		s.InvalidatePublicCache()
+	}
+	return err
 }
 
 type BatchUpdateProductsReq struct {
@@ -225,6 +229,9 @@ func (s *Service) BatchUpdateProducts(req BatchUpdateProductsReq) (int64, error)
 			return errors.New("不支持的批量操作类型")
 		}
 	})
+	if err == nil {
+		s.InvalidatePublicCache()
+	}
 	return affected, err
 }
 
@@ -243,7 +250,7 @@ func archiveProducts(tx *gorm.DB, condition string, id uint) (int64, error) {
 }
 
 func (s *Service) DeleteProduct(id uint) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		count, err := archiveProducts(tx, "id = ?", id)
 		if err != nil {
 			return err
@@ -253,6 +260,10 @@ func (s *Service) DeleteProduct(id uint) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.InvalidatePublicCache()
+	}
+	return err
 }
 
 // UpdateCategory 更新分类

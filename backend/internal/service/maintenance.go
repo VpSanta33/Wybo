@@ -30,13 +30,20 @@ func (s *Service) AuditLogs(page int) (map[string]interface{}, error) {
 	err := s.db.Order("id DESC").Limit(30).Offset((page - 1) * 30).Find(&rows).Error
 	return map[string]interface{}{"list": rows, "total": total}, err
 }
-func (s *Service) BackupDir() string { return filepath.Join(filepath.Dir(s.cfg.DB.DSN), "backups") }
-
-// VACUUM INTO creates a consistent snapshot, including committed WAL pages.
-func (s *Service) CreateBackup(kind string) (*model.Backup, error) {
-	if s.cfg.DB.Driver != "sqlite" && s.cfg.DB.Driver != "" {
-		return nil, errors.New("此备份工具适用于 SQLite；PostgreSQL 请使用 pg_dump 与数据库运维备份")
+func (s *Service) BackupDir() string {
+	if s.cfg.DB.Driver == "postgres" {
+		base := strings.TrimSpace(s.cfg.Upload.Dir)
+		if base != "" {
+			return filepath.Join(filepath.Dir(base), "backups")
+		}
+		return "/var/lib/wybo/backups"
 	}
+	return filepath.Join(filepath.Dir(s.cfg.DB.DSN), "backups")
+}
+
+// CreateBackup creates a consistent database snapshot (PostgreSQL pg_dump or SQLite VACUUM INTO)
+// and automatically encrypts & uploads it to configured off-site storage (R2/S3 and/or private Telegram).
+func (s *Service) CreateBackup(kind string) (*model.Backup, error) {
 	dir, err := filepath.Abs(s.BackupDir())
 	if err != nil {
 		return nil, err
@@ -47,11 +54,31 @@ func (s *Service) CreateBackup(kind string) (*model.Backup, error) {
 	if err = os.Chmod(dir, 0700); err != nil {
 		return nil, err
 	}
-	filename := "wybo-" + time.Now().UTC().Format("20060102-150405") + "-" + randomID()[:8] + ".db"
-	path := filepath.Join(dir, filename)
-	if err = s.db.Exec("VACUUM INTO '" + strings.ReplaceAll(path, "'", "''") + "'").Error; err != nil {
-		return nil, err
+
+	stamp := time.Now().UTC().Format("20060102-150405") + "-" + randomID()[:8]
+	var filename string
+	var path string
+	switch s.cfg.DB.Driver {
+	case "postgres":
+		filename = "wybo-" + stamp + ".dump"
+		path = filepath.Join(dir, filename)
+		dumpCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		err = s.createPostgresBackup(dumpCtx, path)
+		cancel()
+		if err != nil {
+			_ = os.Remove(path)
+			return nil, err
+		}
+	case "sqlite", "":
+		filename = "wybo-" + stamp + ".db"
+		path = filepath.Join(dir, filename)
+		if err = s.db.Exec("VACUUM INTO '" + strings.ReplaceAll(path, "'", "''") + "'").Error; err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("不支持的数据库驱动：" + s.cfg.DB.Driver)
 	}
+
 	if err = os.Chmod(path, 0600); err != nil {
 		os.Remove(path)
 		return nil, err
@@ -65,6 +92,18 @@ func (s *Service) CreateBackup(kind string) (*model.Backup, error) {
 	if err = s.db.Create(b).Error; err != nil {
 		os.Remove(path)
 		return nil, err
+	}
+
+	offsiteCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	status, detail := s.syncBackupOffsite(offsiteCtx, filename, raw)
+	cancel()
+	if status != "" || detail != "" {
+		b.OffsiteStatus = status
+		b.OffsiteDetail = detail
+		_ = s.db.Model(b).Updates(map[string]interface{}{
+			"offsite_status": status,
+			"offsite_detail": detail,
+		}).Error
 	}
 	return b, nil
 }
@@ -90,11 +129,19 @@ func (s *Service) BackupPath(id uint) (string, *model.Backup, error) {
 	return path, &b, nil
 }
 func (s *Service) PrepareRestore(id uint) (map[string]interface{}, error) {
-	_, b, err := s.BackupPath(id)
+	fullPath, b, err := s.BackupPath(id)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"filename": b.Filename, "sha256": b.SHA256, "command": fmt.Sprintf("go run ./cmd/db-restore --backup %s --sha256 %s", filepath.Join(s.BackupDir(), b.Filename), b.SHA256), "instruction": "先停止后端，再在 backend 目录执行命令。恢复工具会校验数据库并创建恢复前快照；恢复后重新启动服务。"}, nil
+	if strings.HasSuffix(b.Filename, ".dump") {
+		return map[string]interface{}{
+			"filename":    b.Filename,
+			"sha256":      b.SHA256,
+			"command":     fmt.Sprintf("sudo systemctl stop wybo && sudo -u postgres pg_restore --clean --if-exists --no-owner --no-acl -d wybo %s && sudo systemctl start wybo", fullPath),
+			"instruction": "PostgreSQL 备份恢复前请先停止 wybo 服务，执行上方命令即可恢复（如从异地 .gz.enc 恢复，请先用 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 解密并用 gunzip 解压出 .dump 文件）。",
+		}, nil
+	}
+	return map[string]interface{}{"filename": b.Filename, "sha256": b.SHA256, "command": fmt.Sprintf("go run ./cmd/db-restore --backup %s --sha256 %s", fullPath, b.SHA256), "instruction": "先停止后端，再在 backend 目录执行命令。恢复工具会校验数据库并创建恢复前快照；恢复后重新启动服务。"}, nil
 }
 func (s *Service) RefreshStockAlerts() {
 	threshold, _ := strconv.Atoi(s.setting("stock_threshold", "5"))

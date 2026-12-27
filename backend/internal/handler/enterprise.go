@@ -1,11 +1,16 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/wybo/backend/pkg/response"
+	"context"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/wybo/backend/internal/service"
+	"github.com/wybo/backend/pkg/response"
 )
 
 func reply(c *gin.Context, data interface{}, err error) {
@@ -130,6 +135,36 @@ func (h *Handler) AdminBackups(c *gin.Context) { v, e := h.svc.Backups(); reply(
 func (h *Handler) AdminCreateBackup(c *gin.Context) {
 	v, e := h.svc.CreateBackup("manual")
 	reply(c, v, e)
+}
+func (h *Handler) AdminTestBackupS3(c *gin.Context) {
+	var req service.BackupS3Config
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	msg, err := h.svc.TestBackupS3(ctx, &req)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"message": msg})
+}
+func (h *Handler) AdminTestBackupTelegram(c *gin.Context) {
+	var req service.BackupTelegramConfig
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	defer cancel()
+	msg, err := h.svc.TestBackupTelegram(ctx, &req)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"message": msg})
 }
 func (h *Handler) AdminDownloadBackup(c *gin.Context) {
 	path, b, e := h.svc.BackupPath(paramID(c))

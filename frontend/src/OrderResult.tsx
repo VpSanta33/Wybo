@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   ArrowUpRight,
   Copy,
@@ -11,7 +11,7 @@ import {
 import type { ShopOrder } from "./api";
 import { money } from "./data";
 import { Modal, PaymentAction } from "./components";
-import InSiteRedemption from "./InSiteRedemption";
+const InSiteRedemption = lazy(() => import("./InSiteRedemption"));
 import SupportTickets from "./SupportTickets";
 
 const statusLabels: Record<string, string> = {
@@ -166,7 +166,15 @@ export default function OrderResult({
       {order.status === "completed" && (
         <>
           {directRedeemList.length > 0 && (
-            <InSiteRedemption order={order} onSyncOrder={onRefresh} />
+            <Suspense
+              fallback={
+                <div className="order-notice" role="status">
+                  正在加载站内直充模块…
+                </div>
+              }
+            >
+              <InSiteRedemption order={order} onSyncOrder={onRefresh} />
+            </Suspense>
           )}
 
           {(!allDirectRedeem || showRawCards) && cardsBlock}

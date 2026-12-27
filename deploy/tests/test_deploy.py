@@ -86,6 +86,8 @@ class NativeDeployTest(unittest.TestCase):
         self.assertIn("sitemap[.]xml$", nginx)
         self.assertIn("guides(?:/|$)", nginx)
         self.assertIn("gzip on;", nginx)
+        self.assertIn("http2 on;", nginx)
+        self.assertIn('Cache-Control "public, max-age=604800"', nginx)
         private_shell = nginx.split("location = /index.html {")[1].split("}")[0]
         self.assertIn('X-Robots-Tag "noindex, nofollow" always', private_shell)
         self.assertIn("/etc/letsencrypt/live/shop.example.com/fullchain.pem", nginx)

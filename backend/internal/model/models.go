@@ -407,12 +407,14 @@ type AuditLog struct {
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
 type Backup struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	Filename  string    `json:"filename"`
-	SHA256    string    `json:"sha256"`
-	Size      int64     `json:"size"`
-	Kind      string    `json:"kind"`
-	CreatedAt time.Time `json:"created_at"`
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	Filename      string    `json:"filename"`
+	SHA256        string    `json:"sha256"`
+	Size          int64     `json:"size"`
+	Kind          string    `json:"kind"`
+	OffsiteStatus string    `gorm:"size:32;not null;default:''" json:"offsite_status"`
+	OffsiteDetail string    `gorm:"size:255;not null;default:''" json:"offsite_detail"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 type Ticket struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`

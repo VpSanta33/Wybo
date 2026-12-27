@@ -24,6 +24,32 @@ func (h *Handler) Site(c *gin.Context) {
 	response.OK(c, h.publicService(c).SiteInfo())
 }
 
+// Bootstrap 聚合首屏公开数据（站点信息 + 分类 + 商品 + 公告 + 支付方式 + 实时成交），减少客户端瀑布流往返
+func (h *Handler) Bootstrap(c *gin.Context) {
+	svc := h.publicService(c)
+	snap, err := svc.PublicBootstrap(c.Query("agent"))
+	if err != nil {
+		if strings.Contains(err.Error(), "代理") {
+			response.Error(c, 400, err.Error())
+			return
+		}
+		response.Error(c, 500, "查询失败")
+		return
+	}
+	products := make([]gin.H, 0, len(snap.Products))
+	for _, p := range snap.Products {
+		products = append(products, publicProduct(p, snap.PaidCounts[p.ID]))
+	}
+	response.OK(c, gin.H{
+		"site":          snap.Site,
+		"categories":    snap.Categories,
+		"products":      products,
+		"announcements": snap.Announcements,
+		"gateways":      snap.Gateways,
+		"recent_sales":  snap.RecentSales,
+	})
+}
+
 // Categories 分类列表
 func (h *Handler) Categories(c *gin.Context) {
 	list, err := h.publicService(c).ListCategories()

@@ -47,6 +47,7 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 	{
 		// 公开接口
 		api.GET("/site", h.Site)
+		api.GET("/bootstrap", h.Bootstrap)
 		api.GET("/page-meta", h.PageMetadata)
 		api.GET("/guides", h.PublicGuides)
 		api.GET("/guides/:slug", h.PublicGuideDetail)
@@ -183,6 +184,8 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 			admin.GET("/audit-logs", h.AdminAuditLogs)
 			admin.GET("/backups", h.AdminBackups)
 			admin.POST("/backups", h.AdminCreateBackup)
+			admin.POST("/backups/test-s3", middleware.RateLimit(6, time.Minute), h.AdminTestBackupS3)
+			admin.POST("/backups/test-telegram", middleware.RateLimit(6, time.Minute), h.AdminTestBackupTelegram)
 			admin.GET("/backups/:id/download", h.AdminDownloadBackup)
 			admin.POST("/backups/:id/prepare-restore", h.AdminPrepareRestore)
 			admin.GET("/tickets", h.AdminTickets)

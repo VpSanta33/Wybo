@@ -507,3 +507,43 @@ func TestAbandonedOrderAndRenewalReminderEmails(t *testing.T) {
 		t.Fatalf("missing expected emails: abandoned=%v renewal=%v sent=%+v", foundAbandoned, foundRenewal, sentEmails)
 	}
 }
+
+func TestPublicBootstrapCacheAndInvalidation(t *testing.T) {
+	svc, _, _ := operationsFixture(t)
+	cat, err := svc.CreateCategory("Fast AI", 0)
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	cost := int64(3000)
+	p := &model.Product{CategoryID: cat.ID, Name: "GPT Plus 月付", PriceCents: 10000, CostCents: &cost, DeliveryMode: model.DeliveryManual, Enabled: true}
+	if err := svc.CreateProduct(p); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+
+	findPrice := func(snap *PublicBootstrapData, id uint) int64 {
+		for _, item := range snap.Products {
+			if item.ID == id {
+				return item.PriceCents
+			}
+		}
+		return -1
+	}
+
+	snap1, err := svc.PublicBootstrap("")
+	if err != nil || findPrice(snap1, p.ID) != 10000 {
+		t.Fatalf("bootstrap 1 unexpected: price=%d err=%v", findPrice(snap1, p.ID), err)
+	}
+	// Second immediate call returns the exact cached pointer from RAM
+	snap2, err := svc.PublicBootstrap("")
+	if err != nil || snap2 != snap1 {
+		t.Fatalf("expected cached bootstrap pointer hit, got diff=%v err=%v", snap2 != snap1, err)
+	}
+	// Admin mutation invalidates the cache immediately
+	if err := svc.UpdateProduct(p.ID, map[string]interface{}{"price_cents": 12500}); err != nil {
+		t.Fatalf("update product: %v", err)
+	}
+	snap3, err := svc.PublicBootstrap("")
+	if err != nil || findPrice(snap3, p.ID) != 12500 {
+		t.Fatalf("expected invalidated bootstrap to reflect new price 12500, got %d err=%v", findPrice(snap3, p.ID), err)
+	}
+}

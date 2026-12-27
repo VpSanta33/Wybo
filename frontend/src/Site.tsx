@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api, demoMode } from "./api";
+import { api, demoMode, fetchBootstrap, readCachedSite } from "./api";
 import { useDocumentMetadata } from "./metadata";
 
 const defaults: Record<string, string> = {
@@ -37,18 +37,31 @@ function sameSite(a: Record<string, string>, b: Record<string, string>) {
   );
 }
 export function SiteProvider({ children }: { children: ReactNode }) {
-  const [site, setSite] = useState(defaults);
-  const [loading, setLoading] = useState(true);
+  const cachedSite = readCachedSite();
+  const [site, setSite] = useState<Record<string, string>>(() =>
+    cachedSite ? { ...defaults, ...cachedSite } : defaults,
+  );
+  const [loading, setLoading] = useState(!cachedSite);
   const [error, setError] = useState("");
   const { pathname } = useLocation();
-  const loaded = useRef(false);
+  const loaded = useRef(Boolean(cachedSite));
   const lastFetch = useRef(0);
   const refresh = useCallback(async () => {
     lastFetch.current = Date.now();
     try {
+      let remote: Record<string, string>;
+      if (!demoMode && window.location.pathname === "/") {
+        try {
+          remote = (await fetchBootstrap()).site || {};
+        } catch {
+          remote = await api<Record<string, string>>("/site");
+        }
+      } else {
+        remote = await api<Record<string, string>>("/site");
+      }
       const next = {
         ...defaults,
-        ...(await api<Record<string, string>>("/site")),
+        ...remote,
       };
       loaded.current = true;
       // 内容未变化时保留原对象，避免所有 useSite 消费者无谓重渲染。
@@ -117,10 +130,11 @@ export function SiteLogo({
       alt=""
       width={34}
       height={34}
+      decoding="async"
       onError={() => setFailed(src)}
     />
   ) : (
-    <img className={`site-logo ${className}`} src="/logo-icon.svg" width={34} height={34} alt="" />
+    <img className={`site-logo ${className}`} src="/logo-icon.svg" width={34} height={34} decoding="async" alt="" />
   );
 }
 export function SiteBrand() {

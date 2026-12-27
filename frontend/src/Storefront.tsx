@@ -446,7 +446,7 @@ export default function Storefront({
       return Number.isFinite(ts) && now - ts > SEVEN_DAYS_MS;
     });
   }, [catalog]);
-  const topicGuides = usePublicGuides(!demo);
+  const topicGuides = usePublicGuides(detail && !demo);
   const catalogError =
     catalog && !catalog.demo && !catalog.site ? catalog.notice : "";
 
@@ -455,6 +455,20 @@ export default function Storefront({
       setGateways([]);
       setGateway("");
       setGatewayError("");
+      return;
+    }
+    if (gatewayRevision === 0 && catalog?.gateways) {
+      const rows = catalog.gateways;
+      setGateways(rows);
+      setGatewayError("");
+      setGateway((current) => {
+        const matched = findPaymentChoice(rows, current);
+        return matched
+          ? paymentChoiceKey(matched)
+          : rows[0]
+            ? paymentChoiceKey(rows[0])
+            : "";
+      });
       return;
     }
     const controller = new AbortController();
@@ -477,7 +491,7 @@ export default function Storefront({
         if (!controller.signal.aborted) setGatewayError((e as Error).message);
       });
     return () => controller.abort();
-  }, [demo, gatewayRevision]);
+  }, [demo, gatewayRevision, catalog?.gateways]);
 
   const categories = useMemo(() => {
     const list: Category[] =
@@ -617,13 +631,17 @@ export default function Storefront({
         })
         .catch(() => {});
     };
-    loadSales();
+    if (catalog?.recent_sales) {
+      setRecentSales(catalog.recent_sales);
+    } else {
+      loadSales();
+    }
     const refreshId = window.setInterval(loadSales, 45_000);
     return () => {
       alive = false;
       window.clearInterval(refreshId);
     };
-  }, [paused]);
+  }, [paused, catalog?.recent_sales]);
 
   useEffect(() => {
     if (recentSales.length <= 1 || salePaused || drawerOpen || searchOpen)
@@ -1886,7 +1904,13 @@ export default function Storefront({
                       onClick={() => setDeckIdx(idx)}
                     >
                       {brand && (
-                        <img src={brand.image} alt="" aria-hidden="true" />
+                        <img
+                          src={brand.image}
+                          alt=""
+                          aria-hidden="true"
+                          loading="lazy"
+                          decoding="async"
+                        />
                       )}
                       <span>{entry.shortLabel}</span>
                     </button>

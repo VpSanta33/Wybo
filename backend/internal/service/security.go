@@ -259,7 +259,7 @@ func sensitiveKey(k string) bool {
 	if k == "turnstile_site_key" {
 		return false
 	}
-	return strings.Contains(k, "secret") || strings.Contains(k, "key") || strings.Contains(k, "token") || k == "key"
+	return strings.Contains(k, "secret") || strings.Contains(k, "key") || strings.Contains(k, "token") || strings.Contains(k, "passphrase") || k == "key"
 }
 func dailyVisitor(secret, day, ip, ua string) string {
 	mac := hmac.New(sha256.New, []byte(secret))

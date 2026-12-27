@@ -16,6 +16,12 @@ const AdminApp = lazy(() => import("./admin/AdminApp"));
 function Entry() {
   const { pathname } = useLocation();
   const { site, loading, error, refresh } = useSite();
+  const isStorefrontRoute =
+    ["/", "/orders", "/guide", "/redeem"].includes(pathname) ||
+    isProductPath(pathname) ||
+    isGuidePath(pathname);
+  // Render public storefront routes immediately without blocking behind a blank "connecting" screen.
+  if (isStorefrontRoute) return <App />;
   if (loading)
     return (
       <div className="a-loading" role="status">
@@ -47,7 +53,6 @@ function Entry() {
         <StationActivate />
       </Suspense>
     );
-  if (["/", "/orders", "/guide", "/redeem"].includes(pathname) || isProductPath(pathname) || isGuidePath(pathname)) return <App />;
   if (site.is_station === "true")
     return (
       <Suspense fallback={<p role="status">正在打开分站后台…</p>}>

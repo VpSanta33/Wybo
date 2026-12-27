@@ -17,7 +17,6 @@ import {
   paymentLogo,
   paymentMethodLogoCode,
 } from "./payments";
-import QRCode from "qrcode";
 import { useNavigate, useLocation } from "react-router-dom";
 import { rememberPayment, paymentSession, openCashierWindow, closeCashierWindow, hasCashierWindow } from "./paymentSession";
 import { SupportContacts } from "./SupportContacts";
@@ -381,7 +380,7 @@ export function PaymentAction({ order, initialGateway = "" }: { order: ShopOrder
         setQRError(false);
         setPaymentQR(
           result.qr
-            ? await QRCode.toDataURL(result.qr, {
+            ? await (await import("qrcode")).default.toDataURL(result.qr, {
                 width: 280,
                 margin: 2,
                 errorCorrectionLevel: "M",

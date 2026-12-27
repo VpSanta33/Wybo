@@ -21,6 +21,8 @@ type Service struct {
 	cdkHTTP       *http.Client
 	tgHTTP        *http.Client
 	tgAPIBase     string
+	backupHTTP    *http.Client
+	cache         *publicSnapshotCache
 }
 
 // New 构造业务层
@@ -30,6 +32,7 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *Service {
 		cfg:           cfg,
 		logger:        logger,
 		turnstileHTTP: &http.Client{},
+		cache:         newPublicSnapshotCache(),
 		mailer: mail.New(mail.Config{
 			Host: cfg.Mail.Host,
 			Port: cfg.Mail.Port,

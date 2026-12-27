@@ -124,7 +124,11 @@ func (s *Service) UpdateGateway(code string, enabled bool, config string) error 
 	if err != nil {
 		return err
 	}
-	return s.db.Model(&g).Updates(map[string]interface{}{"enabled": enabled, "config": encrypted}).Error
+	if err := s.db.Model(&g).Updates(map[string]interface{}{"enabled": enabled, "config": encrypted}).Error; err != nil {
+		return err
+	}
+	s.InvalidatePublicCache()
+	return nil
 }
 
 // Use the same readiness rules for admin activation and customer visibility.

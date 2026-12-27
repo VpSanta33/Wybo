@@ -99,9 +99,148 @@ export interface Catalog {
   demo: boolean;
   notice: string;
   site?: Record<string, string>;
+  gateways?: PaymentGateway[];
+  recent_sales?: RecentSale[];
 }
 
 type CatalogProduct = Omit<Product, "kind" | "art" | "subtitle" | "tags">;
+
+interface BootstrapPayload {
+  site: Record<string, string>;
+  categories: Category[];
+  products: CatalogProduct[];
+  announcements: { title: string; content: string }[];
+  gateways: PaymentGateway[];
+  recent_sales: RecentSale[];
+}
+
+const BOOTSTRAP_CACHE_KEY = "wybo-bootstrap-v1";
+const BOOTSTRAP_CACHE_TTL_MS = 2 * 60_000;
+
+function enrichProducts(products: CatalogProduct[]): Product[] {
+  return products.map((p) => {
+    const name = p.name.toLowerCase();
+    const art: Product["art"] = name.includes("claude")
+      ? "sun"
+      : name.includes("gemini")
+        ? "orbit"
+        : name.includes("youtube")
+          ? "play"
+          : name.includes("spotify")
+            ? "music"
+            : name.includes("notion")
+              ? "book"
+              : "spark";
+    return {
+      ...p,
+      art,
+      kind: "ai" as const,
+      subtitle: p.description?.split("\n")[0] || "精选数字商品与实用工具",
+      tags: /chatgpt\s*pro\s*(5|20|50)\s*x/i.test(p.name)
+        ? [
+            "Pro 系列",
+            `${p.name.match(/(5|20|50)\s*x/i)?.[0]} 套餐`,
+            ...(p.direct_redeem ? ["站内直充"] : []),
+          ]
+        : [
+            p.direct_redeem
+              ? "站内直充"
+              : p.delivery_mode === "manual"
+                ? "手工发货"
+                : "自动发货",
+            "数字商品",
+          ],
+    };
+  });
+}
+
+function bootstrapToCatalog(data: BootstrapPayload): Catalog {
+  return {
+    products: enrichProducts(data.products ?? []),
+    categories: data.categories ?? [],
+    demo: false,
+    notice: data.site?.announcement || data.announcements?.[0]?.title || "",
+    site: data.site ?? {},
+    gateways: data.gateways ?? [],
+    recent_sales: data.recent_sales ?? [],
+  };
+}
+
+function readCachedBootstrapRaw(): BootstrapPayload | null {
+  if (demoMode || typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(BOOTSTRAP_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      ts: number;
+      agent: string;
+      data: BootstrapPayload;
+    };
+    if (
+      !parsed?.data ||
+      parsed.agent !== agentCode() ||
+      Date.now() - parsed.ts > BOOTSTRAP_CACHE_TTL_MS
+    ) {
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+export function readCachedSite(): Record<string, string> | null {
+  return readCachedBootstrapRaw()?.site ?? null;
+}
+
+export function readCachedCatalog(): Catalog | null {
+  const cached = readCachedBootstrapRaw();
+  return cached ? bootstrapToCatalog(cached) : null;
+}
+
+let inflightBootstrap: {
+  agent: string;
+  promise: Promise<BootstrapPayload>;
+  startedAt: number;
+} | null = null;
+
+export function fetchBootstrap(): Promise<BootstrapPayload> {
+  const ag = agentCode();
+  const now = Date.now();
+  if (
+    inflightBootstrap &&
+    inflightBootstrap.agent === ag &&
+    now - inflightBootstrap.startedAt < 4000
+  ) {
+    return inflightBootstrap.promise;
+  }
+  const q = ag ? `?agent=${encodeURIComponent(ag)}` : "";
+  const promise = api<BootstrapPayload>(`/bootstrap${q}`).then((data) => {
+    try {
+      sessionStorage.setItem(
+        BOOTSTRAP_CACHE_KEY,
+        JSON.stringify({ ts: Date.now(), agent: ag, data }),
+      );
+    } catch {
+      /* ignore quota errors */
+    }
+    return data;
+  });
+  inflightBootstrap = { agent: ag, promise, startedAt: now };
+  promise.catch(() => {
+    if (inflightBootstrap?.promise === promise) inflightBootstrap = null;
+  });
+  return promise;
+}
+
+// Kick off bootstrap fetch immediately on homepage load before React even finishes mounting.
+if (
+  !demoMode &&
+  typeof window !== "undefined" &&
+  window.location.pathname === "/"
+) {
+  void fetchBootstrap().catch(() => {});
+}
 
 async function loadAllProducts(signal?: AbortSignal) {
   const products = new Map<number, CatalogProduct>();
@@ -139,6 +278,16 @@ export async function loadCatalog(signal?: AbortSignal, productId?: string): Pro
       demo: true,
       notice: "",
     };
+  if (productId === undefined) {
+    try {
+      const data = await fetchBootstrap();
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      return bootstrapToCatalog(data);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      // Graceful fallback to legacy individual endpoints if /bootstrap is unavailable
+    }
+  }
   try {
     const [products, categories, announcements, site] = await Promise.all([
       productId === undefined ? loadAllProducts(signal) : loadProduct(productId, signal),
@@ -150,42 +299,8 @@ export async function loadCatalog(signal?: AbortSignal, productId?: string): Pro
         () => ({}) as Record<string, string>,
       ),
     ]);
-    const enriched = products.map((p) => {
-      const name = p.name.toLowerCase();
-      const art: Product["art"] = name.includes("claude")
-        ? "sun"
-        : name.includes("gemini")
-          ? "orbit"
-          : name.includes("youtube")
-            ? "play"
-            : name.includes("spotify")
-              ? "music"
-              : name.includes("notion")
-                ? "book"
-                : "spark";
-      return {
-        ...p,
-        art,
-        kind: "ai" as const,
-        subtitle: p.description?.split("\n")[0] || "精选数字商品与实用工具",
-        tags: /chatgpt\s*pro\s*(5|20|50)\s*x/i.test(p.name)
-          ? [
-              "Pro 系列",
-              `${p.name.match(/(5|20|50)\s*x/i)?.[0]} 套餐`,
-              ...(p.direct_redeem ? ["站内直充"] : []),
-            ]
-          : [
-              p.direct_redeem
-                ? "站内直充"
-                : p.delivery_mode === "manual"
-                  ? "手工发货"
-                  : "自动发货",
-              "数字商品",
-            ],
-      };
-    });
     return {
-      products: enriched,
+      products: enrichProducts(products),
       categories: categories ?? [],
       demo: false,
       notice: site.announcement || announcements?.[0]?.title || "",

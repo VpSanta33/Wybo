@@ -8,6 +8,14 @@ import {
   Receipt,
   MessageCircle,
   PackageCheck,
+  Cloud,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Send,
+  Zap,
 } from "lucide-react";
 import { useAccess } from "./access";
 import { Modal } from "../components";
@@ -1551,8 +1559,454 @@ type Backup = {
   sha256: string;
   size: number;
   kind: string;
+  offsite_status?: string;
+  offsite_detail?: string;
   created_at: string;
 };
+
+function generatePassphrase(): string {
+  const alphabet =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_";
+  const bytes = new Uint8Array(28);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+function OffsiteBackupPanel({
+  saved,
+  onSaved,
+  notify,
+}: {
+  saved: Record<string, string>;
+  onSaved: () => void;
+  notify: (m: string) => void;
+}) {
+  const [passphrase, setPassphrase] = useState("");
+  const [showPass, setShowPass] = useState(false);
+
+  const [s3Enabled, setS3Enabled] = useState(
+    saved.backup_s3_enabled === "true",
+  );
+  const [s3Endpoint, setS3Endpoint] = useState(saved.backup_s3_endpoint || "");
+  const [s3Region, setS3Region] = useState(saved.backup_s3_region || "auto");
+  const [s3Bucket, setS3Bucket] = useState(saved.backup_s3_bucket || "");
+  const [s3Prefix, setS3Prefix] = useState(saved.backup_s3_prefix || "");
+  const [s3AccessID, setS3AccessID] = useState(saved.backup_s3_access_id || "");
+  const [s3SecretKey, setS3SecretKey] = useState("");
+
+  const [tgEnabled, setTgEnabled] = useState(
+    saved.backup_tg_enabled === "true",
+  );
+  const [tgBotToken, setTgBotToken] = useState("");
+  const [tgChatID, setTgChatID] = useState(saved.backup_tg_chat_id || "");
+
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState("");
+  const [s3Testing, setS3Testing] = useState(false);
+  const [s3Result, setS3Result] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [tgResult, setTgResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setS3Enabled(saved.backup_s3_enabled === "true");
+    setS3Endpoint(saved.backup_s3_endpoint || "");
+    setS3Region(saved.backup_s3_region || "auto");
+    setS3Bucket(saved.backup_s3_bucket || "");
+    setS3Prefix(saved.backup_s3_prefix || "");
+    setS3AccessID(saved.backup_s3_access_id || "");
+    setTgEnabled(saved.backup_tg_enabled === "true");
+    setTgChatID(saved.backup_tg_chat_id || "");
+  }, [saved]);
+
+  const hasSavedPass = Boolean(saved.backup_passphrase);
+  const hasSavedS3Secret = Boolean(saved.backup_s3_secret_key);
+  const hasSavedTgToken = Boolean(
+    saved.backup_tg_bot_token || saved.tg_channel_bot_token,
+  );
+
+  async function saveOffsite(e: FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setSaveErr("");
+    try {
+      const payload: Record<string, string> = {
+        backup_s3_enabled: String(s3Enabled),
+        backup_s3_endpoint: s3Endpoint.trim(),
+        backup_s3_region: (s3Region.trim() || "auto").toLowerCase(),
+        backup_s3_bucket: s3Bucket.trim(),
+        backup_s3_prefix: s3Prefix.trim(),
+        backup_s3_access_id: s3AccessID.trim(),
+        backup_tg_enabled: String(tgEnabled),
+        backup_tg_chat_id: tgChatID.trim(),
+      };
+      if (passphrase.trim()) {
+        payload.backup_passphrase = passphrase.trim();
+      }
+      if (s3SecretKey.trim()) {
+        payload.backup_s3_secret_key = s3SecretKey.trim();
+      }
+      if (tgBotToken.trim()) {
+        payload.backup_tg_bot_token = tgBotToken.trim();
+      }
+      await adminApi("/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setPassphrase("");
+      setS3SecretKey("");
+      setTgBotToken("");
+      onSaved();
+      notify("异地加密备份配置已保存");
+    } catch (err) {
+      setSaveErr((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testS3() {
+    if (s3Testing) return;
+    setS3Testing(true);
+    setS3Result(null);
+    try {
+      const res = await adminApi<{ message: string }>("/backups/test-s3", {
+        method: "POST",
+        body: JSON.stringify({
+          backup_s3_endpoint: s3Endpoint.trim(),
+          backup_s3_region: (s3Region.trim() || "auto").toLowerCase(),
+          backup_s3_bucket: s3Bucket.trim(),
+          backup_s3_prefix: s3Prefix.trim(),
+          backup_s3_access_id: s3AccessID.trim(),
+          backup_s3_secret_key: s3SecretKey.trim(),
+        }),
+      });
+      setS3Result({ ok: true, message: res.message });
+    } catch (err) {
+      setS3Result({ ok: false, message: (err as Error).message });
+    } finally {
+      setS3Testing(false);
+    }
+  }
+
+  async function testTelegram() {
+    if (tgTesting) return;
+    setTgTesting(true);
+    setTgResult(null);
+    try {
+      const res = await adminApi<{ message: string }>(
+        "/backups/test-telegram",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            backup_tg_bot_token: tgBotToken.trim(),
+            backup_tg_chat_id: tgChatID.trim(),
+          }),
+        },
+      );
+      setTgResult({ ok: true, message: res.message });
+    } catch (err) {
+      setTgResult({ ok: false, message: (err as Error).message });
+    } finally {
+      setTgTesting(false);
+    }
+  }
+
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(`已复制${label}`);
+    } catch {
+      notify("复制失败，请手动选中复制");
+    }
+  }
+
+  return (
+    <section className="a-panel a-offsite-panel">
+      <div className="a-panel-heading">
+        <div>
+          <h2>异地加密容灾备份（Cloudflare R2 / S3 / 私密 Telegram）</h2>
+          <p>
+            开启后，每次点击「立即备份」或触发自动定时备份，都会在本地使用
+            AES-256-PBKDF2 加密并通过自检后再上传至异地，绝不外发明文数据库。
+          </p>
+        </div>
+      </div>
+
+      <form className="a-offsite-form" onSubmit={saveOffsite}>
+        {saveErr && <Banner>{saveErr}</Banner>}
+
+        {/* 1. Encryption Passphrase */}
+        <div className="a-offsite-card">
+          <div className="a-offsite-card-head">
+            <div className="a-offsite-card-title">
+              <Lock size={16} />
+              <strong>第一步：设置 AES-256 备份加密口令（必填）</strong>
+              {hasSavedPass ? (
+                <span className="a-redeem-badge is-ok">已保存加密口令</span>
+              ) : (
+                <span className="a-redeem-badge is-warn">尚未设置</span>
+              )}
+            </div>
+            <div className="a-offsite-card-actions">
+              <button
+                type="button"
+                className="a-table-button"
+                onClick={() => {
+                  const next = generatePassphrase();
+                  setPassphrase(next);
+                  setShowPass(true);
+                  notify("已生成 28 位随机强口令，请务必先复制离线保管再保存");
+                }}
+              >
+                <KeyRound size={13} />
+                生成强口令
+              </button>
+              {passphrase && (
+                <button
+                  type="button"
+                  className="a-table-button"
+                  onClick={() => void copyText(passphrase, "加密口令")}
+                >
+                  <Copy size={13} />
+                  复制口令
+                </button>
+              )}
+            </div>
+          </div>
+          <Field
+            label="备份加密口令"
+            hint={
+              hasSavedPass
+                ? "数据库已加密保存当前口令；留空则沿用原口令，输入新值可更换。请务必离线妥善保管，遗失将无法解密异地归档！"
+                : "至少 8 位字符（建议点击右上角生成强口令并离线抄录/存入密码管理器）。"
+            }
+          >
+            <div className="a-pass-input-wrap">
+              <input
+                type={showPass ? "text" : "password"}
+                maxLength={256}
+                autoComplete="new-password"
+                placeholder={
+                  hasSavedPass
+                    ? "已保存（********），留空沿用当前口令"
+                    : "请输入至少 8 位的强加密口令"
+                }
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+              />
+              <button
+                type="button"
+                className="a-icon-toggle"
+                aria-label={showPass ? "隐藏口令" : "显示口令"}
+                onClick={() => setShowPass((v) => !v)}
+              >
+                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </Field>
+        </div>
+
+        {/* 2. Cloudflare R2 / S3 */}
+        <div className="a-offsite-card">
+          <div className="a-offsite-card-head">
+            <div className="a-offsite-card-title">
+              <Cloud size={16} />
+              <strong>方式一：Cloudflare R2 / S3 兼容对象存储（推荐）</strong>
+            </div>
+            <label className="a-check">
+              <input
+                type="checkbox"
+                checked={s3Enabled}
+                onChange={(e) => setS3Enabled(e.target.checked)}
+              />
+              启用 R2 / S3 自动上传
+            </label>
+          </div>
+          <div className="a-form-grid">
+            <Field
+              label="Endpoint 地址"
+              hint="Cloudflare R2 填 https://<AccountID>.r2.cloudflarestorage.com"
+            >
+              <input
+                type="url"
+                placeholder="https://xxxx.r2.cloudflarestorage.com"
+                value={s3Endpoint}
+                onChange={(e) => setS3Endpoint(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Region"
+              hint="Cloudflare R2 填 auto；AWS S3 填如 us-east-1"
+            >
+              <input
+                placeholder="auto"
+                value={s3Region}
+                onChange={(e) => setS3Region(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Bucket 名称"
+              hint="仅支持小写字母、数字、点或短横线"
+            >
+              <input
+                placeholder="wybo-backups"
+                value={s3Bucket}
+                onChange={(e) => setS3Bucket(e.target.value)}
+              />
+            </Field>
+            <Field label="目录前缀（选填）" hint="例如 prod/popopu">
+              <input
+                maxLength={128}
+                placeholder="prod"
+                value={s3Prefix}
+                onChange={(e) => setS3Prefix(e.target.value)}
+              />
+            </Field>
+            <Field label="Access Key ID">
+              <input
+                autoComplete="off"
+                placeholder="R2 / S3 Access Key ID"
+                value={s3AccessID}
+                onChange={(e) => setS3AccessID(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Secret Access Key"
+              hint={
+                hasSavedS3Secret
+                  ? "已加密保存（********）；留空沿用当前密钥"
+                  : "填写后将加密存储，界面不再明文回显"
+              }
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={
+                  hasSavedS3Secret
+                    ? "已保存（********），留空沿用"
+                    : "R2 / S3 Secret Access Key"
+                }
+                value={s3SecretKey}
+                onChange={(e) => setS3SecretKey(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="a-offsite-test-row">
+            <button
+              type="button"
+              className="a-button"
+              disabled={s3Testing || saving}
+              onClick={() => void testS3()}
+            >
+              <Zap size={14} />
+              {s3Testing ? "正在测试签名写入与清理…" : "测试 R2 / S3 连接"}
+            </button>
+            <span className="a-muted-small">
+              直接按当前输入测试真实签名写入并自动清理测试对象，无需先保存即可验证。
+            </span>
+          </div>
+          {s3Result && (
+            <Banner success={s3Result.ok}>{s3Result.message}</Banner>
+          )}
+        </div>
+
+        {/* 3. Private Telegram Channel */}
+        <div className="a-offsite-card">
+          <div className="a-offsite-card-head">
+            <div className="a-offsite-card-title">
+              <Send size={16} />
+              <strong>方式二：私密 Telegram 频道 / 对话加密推送</strong>
+            </div>
+            <label className="a-check">
+              <input
+                type="checkbox"
+                checked={tgEnabled}
+                onChange={(e) => setTgEnabled(e.target.checked)}
+              />
+              启用私密 Telegram 推送
+            </label>
+          </div>
+          <div className="a-form-grid">
+            <Field
+              label="备份专用 Bot Token（选填）"
+              hint={
+                hasSavedTgToken
+                  ? "已保存或可留空自动复用「站点设置」中的上新频道 Bot Token"
+                  : "通过 @BotFather 获取；保存后加密隐藏"
+              }
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={
+                  saved.backup_tg_bot_token
+                    ? "已保存（********），留空沿用"
+                    : saved.tg_channel_bot_token
+                      ? "留空将自动复用上新频道 Bot Token"
+                      : "123456:ABC..."
+                }
+                value={tgBotToken}
+                onChange={(e) => setTgBotToken(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="私密存档频道 / 私聊 Chat ID"
+              hint="仅填个人私聊数字 ID 或私有存档频道 ID（-100 开头）；系统会自动拦截公开客户频道 ID。单文件上限 48 MB。"
+            >
+              <input
+                maxLength={128}
+                placeholder="-1001234567890"
+                value={tgChatID}
+                onChange={(e) => setTgChatID(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="a-offsite-test-row">
+            <button
+              type="button"
+              className="a-button"
+              disabled={tgTesting || saving}
+              onClick={() => void testTelegram()}
+            >
+              <Send size={14} />
+              {tgTesting ? "正在发送连通测试…" : "测试 Telegram 备份连接"}
+            </button>
+            <span className="a-muted-small">
+              向目标私密频道发送一条连通测试消息以确认 Bot 权限。
+            </span>
+          </div>
+          {tgResult && (
+            <Banner success={tgResult.ok}>{tgResult.message}</Banner>
+          )}
+        </div>
+
+        <div className="a-offsite-footer-bar">
+          <div className="a-offsite-decrypt-hint">
+            <span>异地文件解密命令：</span>
+            <code>
+              openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in 备份名.gz.enc | gunzip &gt; wybo.dump
+            </code>
+          </div>
+          <button
+            type="submit"
+            className="a-button primary"
+            disabled={saving}
+          >
+            <ShieldCheck size={15} />
+            {saving ? "保存中…" : "保存异地备份配置"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
 type Audit = {
   id: number;
   actor_id: number;
@@ -1631,8 +2085,8 @@ export function Maintenance({ notify }: Props) {
           <div className="a-inline-note">
             <Database size={19} />
             <p>
-              备份包含卡密与加密配置，请妥善保管。在线备份使用 SQLite
-              一致性快照；恢复前必须停服，工具会自动保留恢复前快照。
+              支持 PostgreSQL（<code>pg_dump</code>）与 SQLite 一致性快照。开启下方异地加密配置后，每次手动或定时备份都会自动经
+              AES-256 加密并同步至 Cloudflare R2 / S3 或私密 Telegram 存档频道。
             </p>
           </div>
           <section className="a-panel">
@@ -1643,17 +2097,24 @@ export function Maintenance({ notify }: Props) {
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
-                    await adminApi("/backups", {
+                    const created = await adminApi<Backup>("/backups", {
                       method: "POST",
-                      signal: AbortSignal.timeout(60000),
+                      signal: AbortSignal.timeout(120000),
                     });
                     b.reload();
-                    notify("一致性备份已创建");
+                    notify(
+                      created.offsite_status === "synced"
+                        ? `备份已创建并同步异地：${created.offsite_detail}`
+                        : created.offsite_status === "partial" ||
+                            created.offsite_status === "failed"
+                          ? `本地备份已创建，异地同步异常：${created.offsite_detail}`
+                          : "一致性备份已创建",
+                    );
                   })
                 }
               >
                 <Plus size={15} />
-                {busy ? "处理中…" : "立即备份"}
+                {busy ? "备份与加密同步中…" : "立即备份"}
               </button>
             </div>
             <QueryPanel {...b}>
@@ -1665,6 +2126,7 @@ export function Maintenance({ notify }: Props) {
                         <th>备份 / 时间</th>
                         <th>大小</th>
                         <th>来源</th>
+                        <th>异地加密同步</th>
                         <th>操作</th>
                       </tr>
                     </thead>
@@ -1678,6 +2140,20 @@ export function Maintenance({ notify }: Props) {
                           <td>{(x.size / 1024 / 1024).toFixed(2)} MB</td>
                           <td>
                             {x.kind === "scheduled" ? "自动备份" : "手动备份"}
+                          </td>
+                          <td className="a-cell-wrap">
+                            {x.offsite_status === "synced" ? (
+                              <span className="a-redeem-badge is-ok">已同步</span>
+                            ) : x.offsite_status === "partial" ? (
+                              <span className="a-redeem-badge is-warn">部分成功</span>
+                            ) : x.offsite_status === "failed" ? (
+                              <span className="a-redeem-badge is-danger">同步失败</span>
+                            ) : (
+                              <span className="a-redeem-badge is-neutral">仅本地</span>
+                            )}
+                            {x.offsite_detail && (
+                              <div className="a-muted-small">{x.offsite_detail}</div>
+                            )}
                           </td>
                           <td>
                             <button
@@ -1717,35 +2193,15 @@ export function Maintenance({ notify }: Props) {
               )}
             </QueryPanel>
           </section>
-          <section className="a-panel a-info-panel">
-            <div className="a-panel-heading">
-              <h2>异地加密容灾备份（Cloudflare R2 / S3 / 私密 Telegram）</h2>
-              <p>
-                防止单台服务器硬盘故障或误删导致订单与卡密数据丢失，原生部署脚本每天 03:20 自动调用{" "}
-                <code>wybo-backup</code>，已内置 AES-256-PBKDF2 加密与异地同步能力。
-              </p>
-            </div>
-            <div className="a-offsite-guide">
-              <ol>
-                <li>
-                  在服务器创建仅 root 可读的配置文件：
-                  <code>sudo install -m 600 deploy/backup.env.example /etc/wybo/backup.env</code>
-                </li>
-                <li>
-                  填写强加密口令 <code>BACKUP_PASSPHRASE</code>（未设口令时脚本会拒绝明文外发），再按需填写{" "}
-                  <code>BACKUP_S3_BUCKET</code> + <code>BACKUP_S3_ENDPOINT</code>（Cloudflare R2 / S3），或填写{" "}
-                  <code>BACKUP_TG_BOT_TOKEN</code> + <code>BACKUP_TG_CHAT_ID</code>（仅限私密存档频道）。
-                </li>
-                <li>
-                  执行 <code>sudo wybo-backup</code> 立即测试加密打包、完整性自检与异地上传。
-                </li>
-                <li>
-                  异地恢复解密命令：
-                  <code>openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in wybo-backup-XXXX.tar.gz.enc | tar -xzf -</code>
-                </li>
-              </ol>
-            </div>
-          </section>
+          <QueryPanel {...s}>
+            {s.data && (
+              <OffsiteBackupPanel
+                saved={s.data}
+                onSaved={s.reload}
+                notify={notify}
+              />
+            )}
+          </QueryPanel>
         </>
       )}
       {tab === "audit" && (

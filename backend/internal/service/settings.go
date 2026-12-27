@@ -22,6 +22,9 @@ var allowedSettings = map[string]bool{
 	"renewal_reminder_enabled": true, "renewal_reminder_lead_days": true, "renewal_coupon_code": true,
 	"turnstile_enabled": true, "turnstile_site_key": true, "turnstile_secret_key": true,
 	"backup_retention_days": true, "runtime_alert_email": true, "stock_threshold": true, "stock_alert_email": true, "backup_interval_hours": true, "reconcile_enabled": true,
+	"backup_passphrase": true,
+	"backup_s3_enabled": true, "backup_s3_endpoint": true, "backup_s3_region": true, "backup_s3_bucket": true, "backup_s3_prefix": true, "backup_s3_access_id": true, "backup_s3_secret_key": true,
+	"backup_tg_enabled": true, "backup_tg_bot_token": true, "backup_tg_chat_id": true,
 	"resend_enabled": true, "resend_api_key": true, "resend_from": true,
 	"order_push_enabled": true, "order_notify_email": true, "order_webhook_url": true, "order_webhook_secret": true,
 	"order_bark_enabled": true, "order_bark_server": true, "order_bark_key": true, "order_bark_group": true,
@@ -106,6 +109,14 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["tg_channel_url"] = s.setting("tg_channel_url", "")
 	m["tg_auto_broadcast_new"] = s.setting("tg_auto_broadcast_new", "false")
 	m["tg_alert_chat_id"] = s.setting("tg_alert_chat_id", "")
+	m["backup_s3_enabled"] = s.setting("backup_s3_enabled", "false")
+	m["backup_s3_endpoint"] = s.setting("backup_s3_endpoint", "")
+	m["backup_s3_region"] = s.setting("backup_s3_region", "auto")
+	m["backup_s3_bucket"] = s.setting("backup_s3_bucket", "")
+	m["backup_s3_prefix"] = s.setting("backup_s3_prefix", "")
+	m["backup_s3_access_id"] = s.setting("backup_s3_access_id", "")
+	m["backup_tg_enabled"] = s.setting("backup_tg_enabled", "false")
+	m["backup_tg_chat_id"] = s.setting("backup_tg_chat_id", "")
 	return m, nil
 }
 
@@ -161,8 +172,38 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 				return errors.New("预警阈值或备份间隔无效")
 			}
 		}
-		if (k == "stock_alert_email" || k == "reconcile_enabled" || k == "runtime_alert_email") && v != "true" && v != "false" {
+		if (k == "stock_alert_email" || k == "reconcile_enabled" || k == "runtime_alert_email" || k == "backup_s3_enabled" || k == "backup_tg_enabled") && v != "true" && v != "false" {
 			return errors.New("开关配置无效")
+		}
+		if k == "backup_passphrase" && v != "" && v != maskedSecret {
+			if len(v) < 8 || len(v) > 256 || strings.ContainsFunc(v, unicode.IsControl) {
+				return errors.New("备份加密口令须为 8–256 位字符，且不能包含换行或控制字符")
+			}
+		}
+		if k == "backup_s3_endpoint" && v != "" && !validHTTPURL(v) {
+			return errors.New("R2 / S3 Endpoint 须为有效的 HTTP(S) 地址")
+		}
+		if k == "backup_s3_region" && v != "" && !s3RegionPattern.MatchString(strings.ToLower(v)) {
+			return errors.New("R2 / S3 Region 格式无效（Cloudflare R2 请填写 auto）")
+		}
+		if k == "backup_s3_bucket" && v != "" && !s3BucketPattern.MatchString(v) {
+			return errors.New("R2 / S3 Bucket 名称无效（3–63 位小写字母、数字、点或短横线）")
+		}
+		if k == "backup_s3_prefix" && v != "" {
+			if len(v) > 128 || strings.ContainsFunc(v, unicode.IsControl) {
+				return errors.New("R2 / S3 目录前缀无效（最多 128 字符）")
+			}
+			values[k] = normalizeS3Prefix(v)
+		}
+		if (k == "backup_s3_access_id" || k == "backup_s3_secret_key" || k == "backup_tg_bot_token") && v != "" && v != maskedSecret {
+			if len(v) > 256 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("异地备份凭据格式无效（不能包含空格或换行）")
+			}
+		}
+		if k == "backup_tg_chat_id" && v != "" {
+			if len(v) > 128 || strings.ContainsFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+				return errors.New("Telegram 备份 Chat ID 格式无效")
+			}
 		}
 		if !allowedSettings[k] {
 			return errors.New("不支持的设置项：" + k)
@@ -283,7 +324,50 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 			return errors.New("启用邮件前请配置 Resend API Key 和发件邮箱")
 		}
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	mergedSetting := func(key, def string) string {
+		v, ok := values[key]
+		if !ok || (sensitiveKey(key) && (v == "" || v == maskedSecret)) {
+			return s.setting(key, def)
+		}
+		return strings.TrimSpace(v)
+	}
+	backupS3On := mergedSetting("backup_s3_enabled", "false") == "true"
+	backupTGOn := mergedSetting("backup_tg_enabled", "false") == "true"
+	if backupS3On || backupTGOn {
+		if mergedSetting("backup_passphrase", "") == "" {
+			return errors.New("启用异地备份前，请先设置至少 8 位的 AES-256 备份加密口令（禁止明文外发数据库）")
+		}
+	}
+	if backupS3On {
+		if _, err := s.validateBackupS3Config(BackupS3Config{
+			Endpoint:  mergedSetting("backup_s3_endpoint", ""),
+			Region:    mergedSetting("backup_s3_region", "auto"),
+			Bucket:    mergedSetting("backup_s3_bucket", ""),
+			Prefix:    mergedSetting("backup_s3_prefix", ""),
+			AccessID:  mergedSetting("backup_s3_access_id", ""),
+			SecretKey: mergedSetting("backup_s3_secret_key", ""),
+		}); err != nil {
+			return err
+		}
+	}
+	if backupTGOn {
+		tgChat := mergedSetting("backup_tg_chat_id", "")
+		pubChat := mergedSetting("tg_channel_chat_id", "")
+		if tgChat == "" {
+			return errors.New("启用私密 Telegram 备份前，请填写私密存档频道或私聊 Chat ID")
+		}
+		if pubChat != "" && strings.EqualFold(tgChat, pubChat) {
+			return errors.New("安全拦截：备份 Chat ID 不能与公开客户通知频道相同，请改用私密存档频道或私聊 ID")
+		}
+		tok := mergedSetting("backup_tg_bot_token", "")
+		if tok == "" {
+			tok = mergedSetting("tg_channel_bot_token", "")
+		}
+		if tok == "" {
+			return errors.New("启用私密 Telegram 备份前，请填写 Telegram Bot Token")
+		}
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		for k, v := range values {
 			v = strings.TrimSpace(v)
 			if sensitiveKey(k) {
@@ -302,6 +386,10 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.InvalidatePublicCache()
+	}
+	return err
 }
 func (s *Service) PayURLs() (string, string) {
 	return s.setting("pay_notify_base", s.cfg.Pay.NotifyBase), s.setting("pay_return_url", s.cfg.Pay.ReturnURL)

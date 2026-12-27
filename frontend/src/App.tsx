@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   Link,
@@ -33,16 +33,17 @@ import {
   loadCatalog,
   queryOrder,
   checkOrderPayment,
+  readCachedCatalog,
   recentOrders,
   type Catalog,
   type ShopOrder,
 } from "./api";
 import { faqs } from "./data";
-import OrderResult from "./OrderResult";
-import StandaloneRedeem from "./StandaloneRedeem";
 import { ErrorMessage, Modal } from "./components";
 import Storefront from "./Storefront";
 import GuideArticle, { usePublicGuides } from "./GuideArticle";
+const OrderResult = lazy(() => import("./OrderResult"));
+const StandaloneRedeem = lazy(() => import("./StandaloneRedeem"));
 import { isProductPath } from "./metadata";
 import { SiteBrand, SiteLogo, useSite } from "./Site";
 import { ContactButton, SupportContacts } from "./SupportContacts";
@@ -57,7 +58,13 @@ function App() {
   const [listing, setListing] = useState<{
     path: string;
     catalog: Catalog;
-  } | null>(null);
+  } | null>(() => {
+    if (typeof window !== "undefined" && window.location.pathname === "/") {
+      const cached = readCachedCatalog();
+      if (cached) return { path: "/", catalog: cached };
+    }
+    return null;
+  });
   const [info, setInfo] = useState<"help" | "terms" | "privacy" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickOrderOpen, setQuickOrderOpen] = useState(false);
@@ -233,7 +240,20 @@ function App() {
           <Route path="/" element={shop} />
           <Route path="/p/*" element={shop} />
           <Route path="/orders" element={<Orders onCopy={copy} />} />
-          <Route path="/redeem" element={<StandaloneRedeem />} />
+          <Route
+            path="/redeem"
+            element={
+              <Suspense
+                fallback={
+                  <div className="container empty-page" role="status">
+                    正在加载自助兑换中心…
+                  </div>
+                }
+              >
+                <StandaloneRedeem />
+              </Suspense>
+            }
+          />
           <Route
             path="/guide"
             element={<Guide onHelp={() => setInfo("help")} demo={demoMode} />}
@@ -684,18 +704,26 @@ function Orders({ onCopy }: { onCopy: (value: string) => void }) {
           <span ref={resultRef} tabIndex={-1} className="sr-only">
             订单 {order.order_no} 详情
           </span>
-          <OrderResult
-            order={order}
-            onCopy={onCopy}
-            busy={busy}
-            cancelBusy={cancelBusy}
-            onRefresh={() => lookup()}
-            onCancel={cancel}
-            onViewOrder={(number) => {
-              setLookupOpen(false);
-              void lookup(undefined, number);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="empty-page" role="status">
+                正在加载订单详情…
+              </div>
+            }
+          >
+            <OrderResult
+              order={order}
+              onCopy={onCopy}
+              busy={busy}
+              cancelBusy={cancelBusy}
+              onRefresh={() => lookup()}
+              onCancel={cancel}
+              onViewOrder={(number) => {
+                setLookupOpen(false);
+                void lookup(undefined, number);
+              }}
+            />
+          </Suspense>
         </section>
       ) : (
         <div className="orders-empty-compact">
@@ -1001,15 +1029,23 @@ function QuickOrderModal({
               )}
             </>
           ) : (
-            <OrderResult
-              order={order}
-              onCopy={onCopy}
-              busy={busy}
-              cancelBusy={cancelBusy}
-              onRefresh={() => void lookup()}
-              onCancel={() => void cancel()}
-              onViewOrder={(number) => void lookup(undefined, number)}
-            />
+            <Suspense
+              fallback={
+                <div className="empty-page" role="status">
+                  正在加载订单详情…
+                </div>
+              }
+            >
+              <OrderResult
+                order={order}
+                onCopy={onCopy}
+                busy={busy}
+                cancelBusy={cancelBusy}
+                onRefresh={() => void lookup()}
+                onCancel={() => void cancel()}
+                onViewOrder={(number) => void lookup(undefined, number)}
+              />
+            </Suspense>
           )}
         </div>
 

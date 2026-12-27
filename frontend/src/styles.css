@@ -260,9 +260,9 @@ input[type="radio"] {
   height: 60px;
   padding: 0 10px 0 14px;
   border-radius: 999px;
-  background: var(--b-glass);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.92);
   box-shadow: var(--b-shadow-pill);
   display: grid;
@@ -1866,8 +1866,7 @@ input[type="radio"] {
 /* Sticky Drawer Footer */
 .b-drawer-foot {
   padding: 15px 24px 20px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(16px);
+  background: rgba(255, 255, 255, 0.96);
   border-top: 1px solid var(--b-line);
 }
 
@@ -4360,8 +4359,8 @@ input[type="radio"] {
   inset: 0;
   z-index: 1100;
   background: rgba(24, 23, 21, 0.56);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5551,20 +5550,19 @@ input[type="radio"] {
 
 .popo-deck-halo {
   position: absolute;
-  inset: 10px 20px 30px;
+  inset: -6px 4px 12px;
   border-radius: 50%;
   background:
     radial-gradient(
       circle at 35% 35%,
-      rgba(99, 102, 241, 0.16),
-      transparent 58%
+      rgba(99, 102, 241, 0.14),
+      transparent 66%
     ),
     radial-gradient(
       circle at 72% 60%,
-      rgba(245, 158, 11, 0.16),
-      transparent 56%
+      rgba(245, 158, 11, 0.14),
+      transparent 64%
     );
-  filter: blur(22px);
   pointer-events: none;
 }
 
@@ -6236,9 +6234,9 @@ input[type="radio"] {
   position: fixed;
   inset: 0;
   z-index: 950;
-  background: rgba(24, 23, 21, 0.44);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(24, 23, 21, 0.48);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
