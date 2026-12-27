@@ -168,9 +168,32 @@ func (e *CDKAPIError) Error() string {
 }
 
 var (
-	urlPattern        = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
-	longSecretPattern = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+)`)
+	urlPattern             = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
+	longSecretPattern      = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+)`)
+	internalFundingPattern = regexp.MustCompile(
+		`(?i)(可用余额|余额不足|平台余额|账户余额|商户余额|卡主余额|主账户余额|子账户余额|卡内余额|` +
+			`资金授权|cdk\s*资金|注资|额度上限|资金上限|资金占用|资金不足|服务费不足|保证金|` +
+			`无可用卡|卡池|选卡失败|开卡失败|发卡渠道|所有者资金|` +
+			`insufficient\s+(?:spendable\s+)?(?:balance|funds?)|` +
+			`funding\s+(?:cap|limit|auth|authorization|hold|insufficient|failed)|` +
+			`cdk\s+funding|owner\s+(?:balance|funding)|spendable\s+balance|card\s+pool|no\s+available\s+card)`,
+	)
 )
+
+const customerChannelBusyMessage = "当前充值通道暂时繁忙，请稍后重试或联系店主"
+
+func isInternalMerchantFundingMessage(raw string) bool {
+	return internalFundingPattern.MatchString(strings.TrimSpace(raw))
+}
+
+func isCDKLockedForRetry(cdkStatus string) bool {
+	switch strings.ToLower(strings.TrimSpace(cdkStatus)) {
+	case "used", "consumed", "disabled", "expired", "review", "frozen":
+		return true
+	default:
+		return false
+	}
+}
 
 // sanitizeOptionalUpstreamText strips URLs, secrets, and upstream domain names from
 // non-error informational text. Unlike sanitizeUpstreamMessage, it returns "" when raw is empty.
@@ -178,6 +201,9 @@ func sanitizeOptionalUpstreamText(raw string) string {
 	msg := strings.TrimSpace(raw)
 	if msg == "" {
 		return ""
+	}
+	if isInternalMerchantFundingMessage(msg) {
+		return customerChannelBusyMessage
 	}
 	msg = urlPattern.ReplaceAllString(msg, "")
 	msg = longSecretPattern.ReplaceAllString(msg, "[已脱敏]")
@@ -212,11 +238,11 @@ func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 		return "该卡密或对应直充商品已停用，请联系店主处理"
 	case "CDK_EXPIRED", "EXPIRED":
 		return "该卡密已过期，请联系店主处理"
-	case "CDK_IN_USE", "CDK_PROCESSING", "CDK_RESERVED", "ORDER_IN_PROGRESS":
-		return "该卡密已有正在处理中的充值任务，请直接查看进度"
+	case "CDK_IN_USE", "CDK_PROCESSING", "CDK_RESERVED", "ORDER_IN_PROGRESS", "CDK_UNAVAILABLE":
+		return "该卡密已有正在处理中的充值任务或已使用，请点击刷新状态查看最新进度"
 	case "TOKEN_EXPIRED", "REDEMPTION_TOKEN_EXPIRED", "INVALID_TOKEN",
 		"CDK_SESSION_REQUIRED", "CDK_SESSION_INVALID", "CDK_SESSION_EXPIRED",
-		"CDK_QUERY_SESSION_INVALID", "TOKEN_REQUIRED", "REDEMPTION_TOKEN_REQUIRED":
+		"CDK_QUERY_SESSION_INVALID", "TOKEN_REQUIRED", "REDEMPTION_TOKEN_REQUIRED", "REDEMPTION_SESSION_INVALID":
 		return "兑换会话已过期，请点击重新验码后再试"
 	case "PREFLIGHT_EXPIRED", "PREFLIGHT_TOKEN_EXPIRED", "INVALID_PREFLIGHT_TOKEN",
 		"PREFLIGHT_REQUIRED", "PREFLIGHT_VERIFICATION_MISSING", "PREFLIGHT_SUPERSEDED", "PREFLIGHT_MISMATCH", "PREFLIGHT_ALREADY_USED":
@@ -244,13 +270,20 @@ func sanitizeUpstreamMessage(errorCode, raw string, status int) string {
 		return "Google 登录 Cookie 无效或已失效，请先在浏览器登录目标 Google 账号并使用插件重新复制"
 	case "GEMINI_PREFLIGHT_UNAVAILABLE", "PREFLIGHT_UNAVAILABLE":
 		return "预检服务暂时不可用，请稍后重试"
-	case "INSUFFICIENT_BALANCE", "NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CHANNEL_BUSY",
+	case "INSUFFICIENT_BALANCE", "INSUFFICIENT_FUNDS", "BALANCE_INSUFFICIENT",
+		"SPENDABLE_BALANCE_INSUFFICIENT", "OWNER_BALANCE_INSUFFICIENT",
+		"FUNDING_INSUFFICIENT", "FUNDING_CAP_EXCEEDED", "FUNDING_LIMIT_EXCEEDED",
+		"FUNDING_AUTH_FAILED", "FUNDING_FAILED", "CDK_FUNDING_INSUFFICIENT", "CDK_FUNDING_CAP_EXCEEDED",
+		"NO_AVAILABLE_CARD", "CARD_POOL_EMPTY", "CHANNEL_BUSY",
 		"CHANNEL_UNAVAILABLE", "CDK_SERVICE_UNAVAILABLE", "UPSTREAM_UNAVAILABLE":
-		return "充值通道当前繁忙，请稍后重试或联系店主"
+		return customerChannelBusyMessage
 	case "RATE_LIMITED", "TOO_MANY_REQUESTS", "CDK_RATE_LIMITED":
 		return "操作过于频繁，请稍等几秒再试"
 	case "CAPTCHA_EXPIRED":
 		return "本次 3DS 安全验证已超时，请等待任务刷新状态，切勿继续提交验证弹窗"
+	}
+	if code != "" && (strings.HasPrefix(code, "CARD_") || strings.Contains(code, "FUNDING") || strings.Contains(code, "BALANCE")) {
+		return customerChannelBusyMessage
 	}
 
 	if msg := sanitizeOptionalUpstreamText(raw); msg != "" {

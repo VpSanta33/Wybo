@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -198,8 +199,18 @@ func buildCardRedemptionView(card model.Card, product *model.Product, rec *model
 		if rec.EventsJSON != "" {
 			var evs []cdkOrderEvent
 			if json.Unmarshal([]byte(rec.EventsJSON), &evs) == nil && evs != nil {
+				if !includeAdmin {
+					for i := range evs {
+						if isInternalMerchantFundingMessage(string(evs[i].Message)) {
+							evs[i].Message = flexString(customerChannelBusyMessage)
+						}
+					}
+				}
 				v.Events = evs
 			}
+		}
+		if !includeAdmin && isInternalMerchantFundingMessage(v.LastMessage) {
+			v.LastMessage = customerChannelBusyMessage
 		}
 	}
 	if v.ProductType == "" {
@@ -211,6 +222,8 @@ func buildCardRedemptionView(card model.Card, product *model.Product, rec *model
 	if v.Succeeded {
 		v.InProgress = false
 		v.CanResubmit = false
+	} else if isRedemptionFailed(v.Status) && !isCDKLockedForRetry(v.CDKStatus) {
+		v.CanResubmit = true
 	}
 	v.NeedsCaptcha = needsNativeCaptcha(v.Status, v.Stage, v.CaptchaKind)
 	return v
@@ -378,9 +391,12 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 		if errors.As(err, &apiErr) {
 			code := strings.ToUpper(apiErr.ErrorCode)
 			if code == "CDK_ALREADY_USED" || code == "CDK_CONSUMED" || code == "ALREADY_USED" ||
-				code == "CDK_IN_USE" || code == "CDK_PROCESSING" || code == "CDK_RESERVED" || code == "ORDER_IN_PROGRESS" {
+				code == "CDK_IN_USE" || code == "CDK_PROCESSING" || code == "CDK_RESERVED" ||
+				code == "ORDER_IN_PROGRESS" || code == "CDK_UNAVAILABLE" {
 				if view, syncErr := s.syncCardRedemption(ctx, client, card, product, rec, false); syncErr == nil {
-					return &RedeemPreviewResult{Redemption: view, AlreadyActive: true}, nil
+					if view.Succeeded || view.InProgress {
+						return &RedeemPreviewResult{Redemption: view, AlreadyActive: true}, nil
+					}
 				}
 			}
 			_ = s.db.Model(rec).Updates(map[string]interface{}{
@@ -421,14 +437,41 @@ func (s *Service) RedeemStartPreview(ctx context.Context, orderNo, contact strin
 	if sealed := s.sealUpstreamCookie(prev.SessionCookie); sealed != "" {
 		updates["upstream_cookie"] = sealed
 	}
-	if prev.CDKStatus != "" {
-		updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(prev.CDKStatus)))
-	}
-	if prev.OrderID > 0 {
-		updates["remote_order_id"] = int64(prev.OrderID)
-	}
-	if prev.Status != "" && (isRedemptionInProgress(string(prev.Status), "") || isRedemptionSucceeded(string(prev.Status))) {
+	prevActive := prev.Status != "" && (isRedemptionInProgress(string(prev.Status), "") || isRedemptionSucceeded(string(prev.Status)))
+	if prevActive {
 		updates["status"] = strings.ToLower(strings.TrimSpace(string(prev.Status)))
+		if prev.CDKStatus != "" {
+			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(prev.CDKStatus)))
+		}
+		if prev.OrderID > 0 {
+			updates["remote_order_id"] = int64(prev.OrderID)
+		}
+	} else {
+		// Upstream preview authoritatively verified the CDK is redeemable; if the previous attempt
+		// failed, reset local failed state and advance attempt_no so the customer can cleanly retry.
+		if isRedemptionFailed(rec.Status) {
+			nextAttempt := rec.AttemptNo + 1
+			if nextAttempt < 2 {
+				nextAttempt = 2
+			}
+			updates["attempt_no"] = nextAttempt
+			updates["client_request_id"] = ""
+			updates["status"] = "unredeemed"
+			updates["stage"] = ""
+			updates["can_resubmit"] = true
+			updates["cdk_status"] = "unused"
+			updates["events_json"] = ""
+			updates["remote_order_id"] = int64(0)
+			updates["captcha_kind"] = ""
+			updates["captcha_state"] = ""
+			updates["captcha_expires_at"] = nil
+		}
+		if prev.CDKStatus != "" && !strings.EqualFold(string(prev.CDKStatus), "unknown") {
+			updates["cdk_status"] = strings.ToLower(strings.TrimSpace(string(prev.CDKStatus)))
+		}
+		if prev.OrderID > 0 && !isRedemptionFailed(rec.Status) {
+			updates["remote_order_id"] = int64(prev.OrderID)
+		}
 	}
 	if err := s.db.Model(rec).Updates(updates).Error; err != nil {
 		return nil, err
@@ -1045,7 +1088,7 @@ func (s *Service) RedeemSubmit(ctx context.Context, orderNo, contact string, car
 		}
 		reqID := cur.ClientRequestID
 		if isRedemptionFailed(cur.Status) {
-			if !cur.CanResubmit && !strings.EqualFold(cur.CDKStatus, "unused") {
+			if isCDKLockedForRetry(cur.CDKStatus) || (!cur.CanResubmit && strings.EqualFold(cur.CDKStatus, "reserved")) {
 				return errors.New("当前卡密状态暂不支持直接重试，请先点击刷新状态或联系店主核实")
 			}
 			attemptNo++
@@ -1318,6 +1361,15 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 				}
 				updates["last_message"] = firstNonEmpty(sanitizeOptionalText(msg), latestEventMsg, "会员充值已完成")
 			case isRedemptionFailed(orderStatus):
+				if isInternalMerchantFundingMessage(msg) {
+					log.Printf("[cdk] order %d failed due to merchant funding/channel constraint (code=%s)", int64(o.OrderID), string(o.ErrorCode))
+				}
+				if o.CanResubmit == nil && !isCDKLockedForRetry(string(o.CDKStatus)) {
+					updates["can_resubmit"] = true
+					if _, hasCDK := updates["cdk_status"]; !hasCDK && strings.EqualFold(rec.CDKStatus, "processing") {
+						updates["cdk_status"] = "unused"
+					}
+				}
 				if msg != "" || o.ErrorCode != "" {
 					updates["last_message"] = sanitizeUpstreamMessage(string(o.ErrorCode), msg, 400)
 				} else if latestEventMsg != "" {
@@ -1363,11 +1415,15 @@ func (s *Service) syncCardRedemption(ctx context.Context, client *cdkClient, car
 			orderAlreadySucceeded = true
 		}
 		lookupStatus := strings.ToLower(strings.TrimSpace(string(lookup.Status)))
-		if lookupStatus != "" && !(orderAlreadySucceeded && lookupStatus == "unknown") {
+		if lookupStatus != "" && !(orderAlreadySucceeded && lookupStatus == "unknown") && !(lookupStatus == "unknown" && updates["cdk_status"] != nil) {
 			updates["cdk_status"] = lookupStatus
 		}
 		if !orderAlreadySucceeded {
-			updates["can_resubmit"] = bool(lookup.CanResubmit)
+			if lookup.Found && (bool(lookup.Used) || isCDKLockedForRetry(lookupStatus) || lookupStatus == "processing" || lookupStatus == "reserved") {
+				updates["can_resubmit"] = false
+			} else if bool(lookup.CanResubmit) {
+				updates["can_resubmit"] = true
+			}
 		}
 		if lookup.AccountEmail != "" {
 			updates["account_email_masked"] = maskEmail(string(lookup.AccountEmail))

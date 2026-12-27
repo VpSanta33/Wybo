@@ -148,7 +148,7 @@ const STAGE_LABELS: Record<string, string> = {
   cdk_accepted: "卡密已受理，排队处理中",
   queued: "任务排队中",
   awaiting_card: "正在分配支付通道",
-  funding_pending: "正在准备充值资金",
+  funding_pending: "正在准备支付通道",
   dispatching: "正在连接目标账号执行充值",
   processing: "正在自动处理充值任务",
   running: "正在完成会员开通",
@@ -516,6 +516,11 @@ function formatQuotePrice(minor?: number, currency?: string, exponent = 2): stri
   return `${(currency || "USD").toUpperCase()} ${val}`;
 }
 
+function isCDKLockedForRetry(cdkStatus?: string): boolean {
+  const s = (cdkStatus || "").toLowerCase().trim();
+  return s === "used" || s === "consumed" || s === "disabled" || s === "expired";
+}
+
 function statusMeta(r: CardRedemptionView): {
   label: string;
   tone: "neutral" | "info" | "warn" | "success" | "danger";
@@ -524,7 +529,10 @@ function statusMeta(r: CardRedemptionView): {
   if (r.needs_captcha) return { label: "需完成 3DS 验证", tone: "warn" };
   if (r.in_progress) return { label: "充值处理中", tone: "info" };
   if (r.status === "unredeemed" || !r.status) return { label: "待兑换", tone: "neutral" };
-  return { label: r.can_resubmit ? "未完成 · 可重试" : "充值失败", tone: "danger" };
+  return {
+    label: isCDKLockedForRetry(r.cdk_status) ? "充值失败" : "未完成 · 可重试",
+    tone: "danger",
+  };
 }
 
 function formatClock(sec: number) {
@@ -555,6 +563,7 @@ function RedemptionModal({
 }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(() => {
     if (rec.succeeded || rec.in_progress) return 4;
+    if (rec.status && rec.status !== "unredeemed") return 1;
     if (rec.token_expires_at && Date.parse(rec.token_expires_at) > Date.now()) return 2;
     return 1;
   });
@@ -598,6 +607,7 @@ function RedemptionModal({
   const meta = statusMeta(rec);
   const isFailed =
     !rec.succeeded && !rec.in_progress && rec.status !== "unredeemed" && !!rec.status;
+  const isRetryLocked = isCDKLockedForRetry(rec.cdk_status);
   const lockClose = busy === "submit" || busy === "captcha";
 
   const handleClose = useCallback(() => {
@@ -1627,9 +1637,7 @@ function RedemptionModal({
               <button
                 type="button"
                 className="button button-primary"
-                disabled={
-                  !!busy || (isFailed && !rec.can_resubmit && rec.cdk_status !== "unused")
-                }
+                disabled={!!busy || (isFailed && isRetryLocked)}
                 onClick={() => void runPreview()}
               >
                 {busy === "preview" ? (
@@ -1685,7 +1693,10 @@ function RedemptionModal({
                 type="button"
                 className="insite-ghost-btn"
                 disabled={!!busy}
-                onClick={() => setStep(2)}
+                onClick={() => {
+                  setError("");
+                  setStep(2);
+                }}
               >
                 <ArrowLeft size={14} />
                 重新填写凭据
@@ -1710,7 +1721,14 @@ function RedemptionModal({
                 type="button"
                 className="insite-ghost-btn"
                 disabled={!!busy}
-                onClick={() => (isFailed ? void pollStatus(false) : setStep(2))}
+                onClick={() => {
+                  if (isFailed) {
+                    void pollStatus(false);
+                  } else {
+                    setError("");
+                    setStep(2);
+                  }
+                }}
               >
                 {isFailed ? (
                   <>
@@ -1743,14 +1761,21 @@ function RedemptionModal({
                     </>
                   )}
                 </button>
-              ) : (rec.can_resubmit || rec.cdk_status === "unused") ? (
+              ) : !isRetryLocked ? (
                 <button
                   type="button"
                   className="button button-primary"
                   disabled={!!busy}
                   onClick={() => void runPreview()}
                 >
-                  重新验码并重试
+                  {busy === "preview" ? (
+                    <>
+                      <LoaderCircle size={15} className="spin" />
+                      重新验码中…
+                    </>
+                  ) : (
+                    "重新验码并重试"
+                  )}
                 </button>
               ) : null}
             </>

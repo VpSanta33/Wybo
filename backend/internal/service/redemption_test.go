@@ -1272,3 +1272,172 @@ func TestDirectRedeemEmptyMessagesAndPublicEventsDoNotShowFalseError(t *testing.
 		t.Fatalf("unexpected completed last_message: %q", st2.LastMessage)
 	}
 }
+
+func TestDirectRedeemRetryAfterFailureAndMaskFundingMessage(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		previewHits int
+		redeemReqs  []map[string]interface{}
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/cdk/preview":
+			mu.Lock()
+			previewHits++
+			hit := previewHits
+			mu.Unlock()
+			http.SetCookie(w, &http.Cookie{Name: "cdk_session", Value: "sess_retry_" + string(rune('0'+hit)), Path: "/", HttpOnly: true})
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"redemption_token": "rtok_retry_attempt_" + string(rune('0'+hit)),
+				"expires_in":       900,
+				"product":          "gpt",
+				"plan":             "plus",
+				"plan_flow":        "direct",
+			})
+		case "/api/v1/cdk/preflight":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"preflight_token": "pftok_retry_ok",
+				"eligible":        true,
+				"account_email":   "retry@example.com",
+				"current_plan":    "free",
+			})
+		case "/api/v1/cdk/redeem":
+			var req map[string]interface{}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			redeemReqs = append(redeemReqs, req)
+			n := len(redeemReqs)
+			mu.Unlock()
+			if n == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"order": map[string]interface{}{
+						"order_id": 2001,
+						"status":   "awaiting_card",
+						"stage":    "cdk_accepted",
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"order": map[string]interface{}{
+					"order_id": 2002,
+					"status":   "completed",
+					"stage":    "done",
+					"cdk_status": "used",
+				},
+			})
+		case "/api/v1/cdk/result":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"order": map[string]interface{}{
+					"order_id":        2001,
+					"status":          "failed",
+					"stage":           "funding_pending",
+					"cdk_status":      "unknown",
+					"failure_message": "平台可用余额或CDK资金授权不足，无法为该卡注资",
+				},
+				"events": []map[string]string{
+					{"public_code": "funding_failed", "public_message": "平台可用余额或CDK资金授权不足", "created_at": "2026-12-27T10:00:00Z"},
+				},
+			})
+		case "/api/v1/lookup/cdk":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"cdk_code":     "CDK-RETRY-FUNDING-1",
+				"status":       "unknown",
+				"used":         false,
+				"can_resubmit": false,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	svc, _, _ := operationsFixture(t)
+	svc.cdkHTTP = upstream.Client()
+	_ = svc.UpdateSettings(map[string]string{
+		"cdk_redeem_mode":     "self_hosted",
+		"cdk_redeem_base_url": upstream.URL,
+	})
+	ctx := context.Background()
+
+	order, card := setupDirectRedeemOrder(t, svc, "ChatGPT Plus", "gpt", "CDK-RETRY-FUNDING-1", 0)
+
+	// Attempt 1: preview -> preflight -> submit -> sync fails with internal funding error
+	if _, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID); err != nil {
+		t.Fatalf("attempt 1 preview: %v", err)
+	}
+	pf1, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok1"}`)
+	if err != nil {
+		t.Fatalf("attempt 1 preflight: %v", err)
+	}
+	if _, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, pf1.PreflightToken, ""); err != nil {
+		t.Fatalf("attempt 1 submit: %v", err)
+	}
+	failedView, err := svc.RedeemSyncStatus(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("attempt 1 sync: %v", err)
+	}
+	if failedView.Status != "failed" || !failedView.CanResubmit {
+		t.Fatalf("expected failed card to remain retryable (can_resubmit=true), got %+v", failedView)
+	}
+	if strings.Contains(failedView.LastMessage, "余额") || strings.Contains(failedView.LastMessage, "资金授权") {
+		t.Fatalf("internal merchant funding message leaked in last_message: %q", failedView.LastMessage)
+	}
+	if failedView.LastMessage != customerChannelBusyMessage {
+		t.Fatalf("expected customer-safe busy message, got %q", failedView.LastMessage)
+	}
+	for _, ev := range failedView.Events {
+		if strings.Contains(string(ev.Message), "余额") || strings.Contains(string(ev.Message), "资金授权") {
+			t.Fatalf("internal merchant funding message leaked in event: %+v", ev)
+		}
+	}
+
+	// Attempt 2: re-preview resets failed status -> unredeemed, increments attempt_no -> 2, and succeeds on submit
+	retryPrev, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil {
+		t.Fatalf("attempt 2 re-preview: %v", err)
+	}
+	if retryPrev.Redemption.Status != "unredeemed" || retryPrev.Redemption.AttemptNo != 2 || retryPrev.AlreadyActive {
+		t.Fatalf("re-preview must reset failed state for retry, got %+v", retryPrev)
+	}
+	// Repeating preview before submitting must not double-increment attempt_no
+	retryPrev2, err := svc.RedeemStartPreview(ctx, order.OrderNo, order.Contact, card.ID)
+	if err != nil || retryPrev2.Redemption.AttemptNo != 2 {
+		t.Fatalf("second preview before submit should keep attempt_no=2, got %+v err=%v", retryPrev2, err)
+	}
+
+	pf2, err := svc.RedeemPreflight(ctx, order.OrderNo, order.Contact, card.ID, `{"sessionToken":"tok2"}`)
+	if err != nil {
+		t.Fatalf("attempt 2 preflight: %v", err)
+	}
+	doneView, err := svc.RedeemSubmit(ctx, order.OrderNo, order.Contact, card.ID, pf2.PreflightToken, "")
+	if err != nil {
+		t.Fatalf("attempt 2 submit: %v", err)
+	}
+	if !doneView.Succeeded || doneView.AttemptNo != 2 {
+		t.Fatalf("expected attempt 2 to succeed, got %+v", doneView)
+	}
+	if len(redeemReqs) != 2 || redeemReqs[0]["client_request_id"] == redeemReqs[1]["client_request_id"] {
+		t.Fatalf("expected distinct client_request_id on retry attempt: %+v", redeemReqs)
+	}
+
+	// Also verify legacy DB rows containing raw funding messages are scrubbed on customer read
+	if err := svc.db.Model(&model.CardRedemption{}).Where("card_id = ?", card.ID).Updates(map[string]interface{}{
+		"last_message": "平台可用余额或CDK资金授权不足",
+		"events_json":  `[{"stage":"funding","status":"failed","message":"平台可用余额或CDK资金授权不足","created_at":"2026-12-27T10:00:00Z"}]`,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy message: %v", err)
+	}
+	views, err := svc.OrderCardRedemptions(order.ID, false)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("load customer views: %v", err)
+	}
+	if strings.Contains(views[0].LastMessage, "余额") || strings.Contains(views[0].LastMessage, "资金授权") {
+		t.Fatalf("legacy funding message leaked to customer: %q", views[0].LastMessage)
+	}
+	if len(views[0].Events) == 1 && (strings.Contains(string(views[0].Events[0].Message), "余额") || strings.Contains(string(views[0].Events[0].Message), "资金授权")) {
+		t.Fatalf("legacy funding event leaked to customer: %+v", views[0].Events[0])
+	}
+}
