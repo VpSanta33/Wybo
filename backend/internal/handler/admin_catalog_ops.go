@@ -19,7 +19,7 @@ func (h *Handler) AdminUpdateProduct(c *gin.Context) {
 		return
 	}
 	allowed := map[string]bool{
-		"category_id": true, "name": true, "description": true, "cover": true,
+		"category_id": true, "name": true, "region": true, "description": true, "cover": true,
 		"price_cents": true, "original_price_cents": true, "redeem_url": true,
 		"cost_cents":   true,
 		"redeem_guide": true, "direct_redeem": true, "redeem_product_hint": true,

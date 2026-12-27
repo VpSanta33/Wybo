@@ -52,6 +52,7 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		Enabled            *bool  `json:"enabled"`
 		CategoryID         uint   `json:"category_id"`
 		Name               string `json:"name"`
+		Region             string `json:"region"`
 		Description        string `json:"description"`
 		Cover              string `json:"cover"`
 		DeliveryMode       string `json:"delivery_mode"`
@@ -75,7 +76,7 @@ func (h *Handler) AdminCreateProduct(c *gin.Context) {
 		return
 	}
 	p := &model.Product{
-		CategoryID: req.CategoryID, Name: req.Name, Description: req.Description,
+		CategoryID: req.CategoryID, Name: req.Name, Region: req.Region, Description: req.Description,
 		Cover: req.Cover, DeliveryMode: req.DeliveryMode, PriceCents: req.PriceCents, OriginalPriceCents: req.OriginalPriceCents,
 		CostCents: req.CostCents,
 		RedeemURL: req.RedeemURL, RedeemGuide: req.RedeemGuide,

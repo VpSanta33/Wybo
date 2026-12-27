@@ -121,10 +121,15 @@ export function SupportContacts({
   );
   if (placement === "storefront") {
     return (
-      <section className="container support-strip" aria-label="店铺客服">
-        <h2><Headphones size={19} aria-hidden="true" />店铺客服</h2>
+      <section
+        className={`container support-strip${middleSlot ? " has-sales" : ""}`}
+        aria-label="店铺客服"
+      >
         {middleSlot && <div className="support-strip-middle">{middleSlot}</div>}
-        {content}
+        <div className="support-strip-right">
+          <h2><Headphones size={19} aria-hidden="true" />店铺客服</h2>
+          {content}
+        </div>
       </section>
     );
   }

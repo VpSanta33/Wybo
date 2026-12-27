@@ -4977,3 +4977,44 @@
     display: none;
   }
 }
+
+/* ============ Product Region Presets & Tag ============ */
+.a-region-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 14px;
+  font-size: 12px;
+  color: var(--a-muted);
+}
+.a-region-presets button {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--a-border);
+  background: var(--a-surface);
+  color: var(--a-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.a-region-presets button:hover {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: #f5f8ff;
+  color: #1d4ed8;
+}
+.a-region-presets button.is-active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+.a-region-presets button.is-clear {
+  color: var(--a-muted);
+  background: transparent;
+}
+.a-mini-tag.is-region {
+  background: #eef6ff;
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.18);
+}

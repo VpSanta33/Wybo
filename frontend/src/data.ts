@@ -14,6 +14,7 @@ export interface Product {
   id: number;
   category_id: number;
   name: string;
+  region?: string;
   description: string;
   price_cents: number;
   original_price_cents: number;

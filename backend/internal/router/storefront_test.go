@@ -642,3 +642,51 @@ func TestPublicRecentSalesMaskedAndStationScoped(t *testing.T) {
 		t.Fatalf("raw email or main order leaked in sub-station sales: %s", subRaw)
 	}
 }
+
+func TestProductRegionPersistenceAndPublicAPI(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "region.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	must(err)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	must(model.AutoMigrate(db))
+
+	cfg := &config.Config{}
+	cfg.Server.PublicHost, cfg.Server.Mode = "shop.example.test", "release"
+	cfg.Server.FrontendIndex = filepath.Join(dir, "index.html")
+	cfg.Upload.Dir = dir
+	svc := service.New(db, cfg, zap.NewNop())
+
+	cat, err := svc.CreateCategory("Google AI", 0)
+	must(err)
+	p := &model.Product{
+		CategoryID:   cat.ID,
+		Name:         "Google AI Plus 月付",
+		Region:       "  土耳其 ",
+		PriceCents:   3600,
+		DeliveryMode: model.DeliveryAuto,
+		Enabled:      true,
+	}
+	must(svc.CreateProduct(p))
+	if p.Region != "土耳其" {
+		t.Fatalf("expected trimmed region 土耳其, got %q", p.Region)
+	}
+	must(svc.UpdateProduct(p.ID, map[string]interface{}{"region": "美区"}))
+
+	r := New(db, cfg, zap.NewNop())
+	req := httptest.NewRequest("GET", fmt.Sprintf("https://shop.example.test/api/v1/products/%d", p.ID), nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"region":"美区"`) {
+		t.Fatalf("expected region in public product API, status=%d body=%s", w.Code, w.Body.String())
+	}
+}

@@ -7173,14 +7173,28 @@ input[type="radio"] {
 }
 
 /* ============ Inline Live Recent Sales Ticker (inside Support Strip) ============ */
+.support-strip-right {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.support-strip:not(.has-sales) .support-strip-right {
+  flex: 1;
+}
+.support-strip.has-sales .support-strip-right {
+  flex-shrink: 0;
+  justify-content: flex-end;
+}
 .support-strip-middle {
   flex: 1 1 320px;
   min-width: 0;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
 }
 .support-strip.is-sales-only {
-  justify-content: center;
+  justify-content: flex-start;
 }
 .popo-inline-sale {
   width: 100%;

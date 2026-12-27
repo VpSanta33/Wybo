@@ -13,6 +13,14 @@ import (
 
 // UpdateProduct 更新商品（仅白名单字段，由 handler 过滤）
 func (s *Service) UpdateProduct(id uint, updates map[string]interface{}) error {
+	if raw, ok := updates["region"]; ok {
+		value, valid := raw.(string)
+		value = strings.TrimSpace(value)
+		if !valid || len(value) > 32 {
+			return errors.New("适用地区名称无效（最多 32 字节）")
+		}
+		updates["region"] = value
+	}
 	if raw, ok := updates["delivery_mode"]; ok {
 		if raw != model.DeliveryAuto && raw != model.DeliveryManual {
 			return errors.New("请选择自动发货或手工发货")

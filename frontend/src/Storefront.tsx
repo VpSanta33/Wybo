@@ -90,12 +90,25 @@ function formatRelativeSaleTime(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-function splitPlanTitleAndTag(rawName: string): {
+function splitPlanTitleAndTag(
+  rawName: string,
+  explicitRegion?: string,
+): {
   title: string;
   tag: string;
 } {
   const name = compactPlanName(rawName);
+  const region = (explicitRegion || "").trim();
   const match = name.match(/^(.*?)\s*[（(]([^（）()]{1,12})[）)]\s*$/);
+  if (region) {
+    if (match && match[1].trim()) {
+      const paren = match[2].trim();
+      if (paren === region || paren.includes(region) || region.includes(paren)) {
+        return { title: match[1].trim(), tag: region };
+      }
+    }
+    return { title: name, tag: region };
+  }
   if (match && match[1].trim()) {
     return { title: match[1].trim(), tag: match[2].trim() };
   }
@@ -103,17 +116,18 @@ function splitPlanTitleAndTag(rawName: string): {
 }
 
 const REGION_MATCHERS: { label: string; re: RegExp }[] = [
-  { label: "美区", re: /美区|美国|US\b/i },
-  { label: "土耳其", re: /土耳其|土区/i },
-  { label: "菲区", re: /菲区|菲律宾|PH\b/i },
-  { label: "日区", re: /日区|日本|JP\b/i },
-  { label: "尼区", re: /尼日利亚|尼区/i },
-  { label: "印区", re: /印度|印区/i },
-  { label: "港区", re: /香港|港区|HK\b/i },
-  { label: "英区", re: /英国|英区|UK\b/i },
-  { label: "欧区", re: /欧洲|欧区|EU\b/i },
+  { label: "美区", re: /美区|美国|\bUS\b/i },
+  { label: "土耳其", re: /土耳其|土区|\bTR\b/i },
+  { label: "菲区", re: /菲区|菲律宾|\bPH\b/i },
+  { label: "日区", re: /日区|日本|\bJP\b/i },
+  { label: "尼区", re: /尼日利亚|尼区|\bNG\b/i },
+  { label: "印区", re: /印度|印区|\bIN\b/i },
+  { label: "港区", re: /香港|港区|\bHK\b/i },
+  { label: "英区", re: /英国|英区|\bUK\b/i },
+  { label: "欧区", re: /欧洲|欧区|\bEU\b/i },
   { label: "智利", re: /智利/i },
   { label: "埃及", re: /埃及/i },
+  { label: "全球", re: /全球/i },
 ];
 
 const KIND_MATCHERS: { label: string; re: RegExp }[] = [
@@ -128,6 +142,53 @@ function buildTierGrouping(products: Product[]): {
   groups: { key: string; label: string; count: number }[];
   getGroup: (p: Product) => string;
 } {
+  // Priority 1: explicit admin-configured product.region (exact, never misclassifies)
+  const explicitCounts = new Map<string, number>();
+  const explicitOrder: string[] = [];
+  const explicitMap = new Map<number, string>();
+  let hasAnyExplicit = false;
+  for (const p of products) {
+    const r = (p.region || "").trim();
+    if (r) {
+      hasAnyExplicit = true;
+      explicitMap.set(p.id, r);
+      if (!explicitCounts.has(r)) explicitOrder.push(r);
+      explicitCounts.set(r, (explicitCounts.get(r) ?? 0) + 1);
+    }
+  }
+  if (hasAnyExplicit) {
+    for (const p of products) {
+      if (explicitMap.has(p.id)) continue;
+      const hit = REGION_MATCHERS.find((m) => m.re.test(p.name));
+      const key = hit ? hit.label : "其他";
+      explicitMap.set(p.id, key);
+      if (!explicitCounts.has(key)) explicitOrder.push(key);
+      explicitCounts.set(key, (explicitCounts.get(key) ?? 0) + 1);
+    }
+    const namedCount = explicitOrder.filter((k) => k !== "其他").length;
+    if (namedCount >= 2) {
+      const ordered: { key: string; label: string; count: number }[] = [
+        { key: "all", label: "全部", count: products.length },
+      ];
+      for (const k of explicitOrder) {
+        if (k === "其他") continue;
+        ordered.push({ key: k, label: k, count: explicitCounts.get(k) ?? 0 });
+      }
+      if (explicitCounts.has("其他")) {
+        ordered.push({
+          key: "其他",
+          label: "其他",
+          count: explicitCounts.get("其他") ?? 0,
+        });
+      }
+      return {
+        groups: ordered,
+        getGroup: (p: Product) => explicitMap.get(p.id) || "其他",
+      };
+    }
+  }
+
+  // Priority 2: fallback name-based grouping only when >= 5 products lack explicit regions
   if (products.length < 5) {
     return { groups: [], getGroup: () => "" };
   }
@@ -1045,7 +1106,7 @@ export default function Storefront({
                 const isOut =
                   !isPend && p.delivery_mode !== "manual" && p.stock <= 0;
                 const { title: cleanTitle, tag: planTag } =
-                  splitPlanTitleAndTag(p.name);
+                  splitPlanTitleAndTag(p.name, p.region);
                 return (
                   <label
                     className={`b-tier-opt ${isSel ? "is-selected" : ""} ${isOut ? "is-unavailable" : ""} ${isPend ? "is-pending" : ""}`}
@@ -2519,7 +2580,7 @@ export default function Storefront({
                             p.delivery_mode !== "manual" &&
                             p.stock <= 0;
                           const { title: cleanTitle, tag: planTag } =
-                            splitPlanTitleAndTag(p.name);
+                            splitPlanTitleAndTag(p.name, p.region);
                           return (
                             <button
                               type="button"

@@ -65,6 +65,7 @@ type Product struct {
 	ID                 uint       `gorm:"primaryKey" json:"id"`
 	CategoryID         uint       `gorm:"index;not null" json:"category_id"`
 	Name               string     `gorm:"size:128;not null" json:"name"`
+	Region             string     `gorm:"size:32;not null;default:''" json:"region"`
 	Description        string     `gorm:"type:text" json:"description"`
 	Cover              string     `gorm:"size:255" json:"cover"`
 	PriceCents         int64      `gorm:"not null" json:"price_cents"`

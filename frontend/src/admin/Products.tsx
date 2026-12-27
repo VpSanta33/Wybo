@@ -59,7 +59,9 @@ function ProductPicture({ name, cover }: { name: string; cover?: string }) {
   return <ImagePlus size={24} />;
 }
 
-export function ProductEditor({
+export const REGION_PRESETS = ["美区", "土耳其", "菲区", "日区", "港区", "英区", "全球"];
+
+function ProductEditor({
   product,
   categories,
   onClose,
@@ -71,6 +73,7 @@ export function ProductEditor({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(product?.name || "");
+  const [region, setRegion] = useState(product?.region || "");
   const [category, setCategory] = useState(
     product?.category_id || categories[0]?.id || 0,
   );
@@ -113,6 +116,7 @@ export function ProductEditor({
         method: product ? "PUT" : "POST",
         body: JSON.stringify({
           name: name.trim(),
+          region: region.trim(),
           category_id: category,
           description,
           cover,
@@ -177,23 +181,58 @@ export function ProductEditor({
             placeholder="例如 ChatGPT Plus · 一个月"
           />
         </Field>
-        <Field label="商品分类">
-          <select
-            required
-            value={category}
-            onChange={(e) => setCategory(Number(e.target.value))}
-          >
-            <option value={0} disabled>
-              请选择分类
-            </option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {!c.enabled ? "（已停用）" : ""}
+        <div className="a-form-grid">
+          <Field label="商品分类">
+            <select
+              required
+              value={category}
+              onChange={(e) => setCategory(Number(e.target.value))}
+            >
+              <option value={0} disabled>
+                请选择分类
               </option>
-            ))}
-          </select>
-        </Field>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {!c.enabled ? "（已停用）" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="适用地区（选填）"
+            hint="填写后前台自动按地区分组筛选，避免同名混淆"
+          >
+            <input
+              maxLength={16}
+              value={region}
+              onChange={(e) => setRegion(e.target.value)}
+              placeholder="如 美区、土耳其、菲区、日区"
+            />
+          </Field>
+        </div>
+        <div className="a-region-presets" aria-label="快捷地区标签">
+          <span>快捷选择地区：</span>
+          {REGION_PRESETS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={region.trim() === r ? "is-active" : undefined}
+              onClick={() => setRegion(region.trim() === r ? "" : r)}
+            >
+              {r}
+            </button>
+          ))}
+          {region.trim() && (
+            <button
+              type="button"
+              className="is-clear"
+              onClick={() => setRegion("")}
+            >
+              清空
+            </button>
+          )}
+        </div>
         <div className="a-form-grid">
           <Field label="采购成本（元）">
             <input
@@ -669,6 +708,11 @@ export default function Products({
                         <div>
                           <strong>
                             {p.name}
+                            {p.region && (
+                              <span className="a-mini-tag is-region">
+                                {p.region}
+                              </span>
+                            )}
                             {p.is_new && <span className="a-mini-tag is-new">NEW</span>}
                             {p.featured && <span className="a-mini-tag is-pin">置顶</span>}
                           </strong>

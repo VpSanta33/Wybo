@@ -93,6 +93,10 @@ func (s *Service) CreateProduct(p *model.Product) error {
 	if p.DirectRedeem && p.DeliveryMode == model.DeliveryManual {
 		return errors.New("手工发货商品不支持开启站内自动兑换")
 	}
+	p.Region = strings.TrimSpace(p.Region)
+	if len(p.Region) > 32 {
+		return errors.New("适用地区名称过长（最多 32 字节）")
+	}
 	if strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || p.PriceCents < 0 || p.PriceCents > 10000000000 || p.OriginalPriceCents < 0 || p.OriginalPriceCents > 10000000000 || (p.CostCents != nil && (*p.CostCents < 0 || *p.CostCents > 10000000000)) {
 		return errors.New("商品名称、成本或售价不正确")
 	}

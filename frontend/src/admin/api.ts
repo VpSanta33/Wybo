@@ -214,6 +214,7 @@ export interface AdminProduct {
   id: number;
   category_id: number;
   name: string;
+  region?: string;
   description: string;
   cover: string;
   price_cents: number;
