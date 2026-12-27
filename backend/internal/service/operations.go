@@ -39,6 +39,166 @@ type ProductStat struct {
 	Quantity int64  `json:"quantity"`
 }
 
+// RecentSaleItem is the privacy-masked live order feed entry shown on the public storefront.
+type RecentSaleItem struct {
+	Buyer       string    `json:"buyer"`
+	ProductID   uint      `json:"product_id"`
+	ProductName string    `json:"product_name"`
+	Quantity    int       `json:"quantity"`
+	PaidAt      time.Time `json:"paid_at"`
+}
+
+// MaskPublicBuyer masks an email, phone number, or contact string before exposing it publicly.
+func MaskPublicBuyer(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "匿名买家"
+	}
+	if at := strings.IndexByte(s, '@'); at > 0 && at < len(s)-1 {
+		local := []rune(strings.TrimSpace(s[:at]))
+		domain := strings.TrimSpace(s[at+1:])
+		if len(local) == 0 || domain == "" {
+			return "匿名买家"
+		}
+		switch {
+		case len(local) >= 6:
+			return string(local[:4]) + "***@" + domain
+		case len(local) >= 4:
+			return string(local[:2]) + "***@" + domain
+		case len(local) >= 2:
+			return string(local[:1]) + "***@" + domain
+		default:
+			return "*@" + domain
+		}
+	}
+	digits := make([]byte, 0, len(s))
+	onlyPhoneChars := true
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch >= '0' && ch <= '9' {
+			digits = append(digits, ch)
+		} else if ch != '+' && ch != '-' && ch != ' ' {
+			onlyPhoneChars = false
+			break
+		}
+	}
+	if onlyPhoneChars && len(digits) >= 7 {
+		return string(digits[:3]) + "****" + string(digits[len(digits)-2:])
+	}
+	runes := []rune(s)
+	switch {
+	case len(runes) <= 1:
+		return "***"
+	case len(runes) <= 3:
+		return string(runes[:1]) + "***"
+	case len(runes) <= 5:
+		return string(runes[:2]) + "***"
+	default:
+		return string(runes[:3]) + "***" + string(runes[len(runes)-1:])
+	}
+}
+
+// RecentPublicSales returns the latest masked paid/completed orders for the current storefront scope.
+func (s *Service) RecentPublicSales(limit int) ([]RecentSaleItem, error) {
+	if limit <= 0 {
+		limit = 12
+	}
+	if limit > 20 {
+		limit = 20
+	}
+	var orders []model.Order
+	if err := s.orderScope(s.db.Model(&model.Order{})).
+		Where("status IN ? AND paid_at IS NOT NULL AND refunded_cents = 0 AND cleaned_at IS NULL", []string{model.OrderPaid, model.OrderCompleted}).
+		Where("COALESCE(pay_method, '') <> ?", "peer_wallet").
+		Order("paid_at DESC, id DESC").
+		Limit(limit * 2).
+		Find(&orders).Error; err != nil {
+		return nil, err
+	}
+	if len(orders) == 0 {
+		return []RecentSaleItem{}, nil
+	}
+	orderIDs := make([]uint, len(orders))
+	for i, o := range orders {
+		orderIDs[i] = o.ID
+	}
+	var items []model.OrderItem
+	if err := s.db.Where("order_id IN ?", orderIDs).Order("id ASC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	firstItemByOrder := make(map[uint]model.OrderItem, len(orders))
+	prodIDSet := make(map[uint]bool, len(items))
+	prodIDs := make([]uint, 0, len(items))
+	for _, it := range items {
+		if _, exists := firstItemByOrder[it.OrderID]; !exists {
+			firstItemByOrder[it.OrderID] = it
+			if it.ProductID > 0 && !prodIDSet[it.ProductID] {
+				prodIDSet[it.ProductID] = true
+				prodIDs = append(prodIDs, it.ProductID)
+			}
+		}
+	}
+	enabledProducts := make(map[uint]model.Product, len(prodIDs))
+	if len(prodIDs) > 0 {
+		var prods []model.Product
+		if err := s.db.Where("id IN ? AND enabled = ?", prodIDs, true).Find(&prods).Error; err != nil {
+			return nil, err
+		}
+		for _, p := range prods {
+			enabledProducts[p.ID] = p
+		}
+	}
+	var stationAllowed map[uint]bool
+	if s.station != nil && len(prodIDs) > 0 {
+		var sps []model.StationProduct
+		if err := s.db.Where("station_id = ? AND product_id IN ? AND authorized = ? AND listed = ?", s.station.ID, prodIDs, true, true).Find(&sps).Error; err != nil {
+			return nil, err
+		}
+		stationAllowed = make(map[uint]bool, len(sps))
+		for _, sp := range sps {
+			stationAllowed[sp.ProductID] = true
+		}
+	}
+
+	out := make([]RecentSaleItem, 0, limit)
+	for _, o := range orders {
+		if len(out) >= limit {
+			break
+		}
+		it, ok := firstItemByOrder[o.ID]
+		if !ok || o.PaidAt == nil {
+			continue
+		}
+		prod, ok := enabledProducts[it.ProductID]
+		if !ok {
+			continue
+		}
+		if s.station != nil && !stationAllowed[it.ProductID] {
+			continue
+		}
+		qty := it.Quantity
+		if qty <= 0 {
+			qty = 1
+		}
+		name := strings.TrimSpace(prod.Name)
+		if name == "" {
+			name = strings.TrimSpace(it.ProductName)
+		}
+		if name == "" {
+			continue
+		}
+		buyerRaw := firstNonEmpty(o.Email, o.Contact)
+		out = append(out, RecentSaleItem{
+			Buyer:       MaskPublicBuyer(buyerRaw),
+			ProductID:   prod.ID,
+			ProductName: name,
+			Quantity:    qty,
+			PaidAt:      *o.PaidAt,
+		})
+	}
+	return out, nil
+}
+
 func (s *Service) BuildDashboard(days int) (map[string]interface{}, error) {
 	if days != 7 && days != 30 && days != 90 {
 		days = 7

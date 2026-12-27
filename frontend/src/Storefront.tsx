@@ -41,10 +41,12 @@ import {
   agentCode,
   api,
   createOrder,
+  fetchRecentSales,
   subscribeProductAlert,
   track,
   type Catalog,
   type PaymentGateway,
+  type RecentSale,
   type ShopOrder,
 } from "./api";
 import { money, type Category, type Product } from "./data";
@@ -72,6 +74,21 @@ import { cashierEstimate, findPaymentChoice, paymentChoiceKey } from "./payments
 import CheckoutVerification, {
   type VerificationState,
 } from "./CheckoutVerification";
+
+function formatRelativeSaleTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "刚刚";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} 天前`;
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
 
 const MONO_BRAND_IDS = new Set([
   "chatgpt",
@@ -274,6 +291,16 @@ export default function Storefront({
   const [subBusy, setSubBusy] = useState(false);
   const [subError, setSubError] = useState("");
   const [subDoneMsg, setSubDoneMsg] = useState("");
+  const [recentSales, setRecentSales] = useState<RecentSale[]>([]);
+  const [saleIdx, setSaleIdx] = useState(0);
+  const [salePaused, setSalePaused] = useState(false);
+  const [saleDismissed, setSaleDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem("popo-live-sales-dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const resultRef = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -449,6 +476,48 @@ export default function Storefront({
       window.setTimeout(() => searchInputRef.current?.focus(), 40);
     }
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (paused || saleDismissed) return;
+    let alive = true;
+    const loadSales = () => {
+      void fetchRecentSales()
+        .then((list) => {
+          if (alive) setRecentSales(list);
+        })
+        .catch(() => {});
+    };
+    loadSales();
+    const refreshId = window.setInterval(loadSales, 45_000);
+    return () => {
+      alive = false;
+      window.clearInterval(refreshId);
+    };
+  }, [paused, saleDismissed]);
+
+  useEffect(() => {
+    if (
+      recentSales.length <= 1 ||
+      salePaused ||
+      saleDismissed ||
+      drawerOpen ||
+      searchOpen
+    )
+      return;
+    const id = window.setInterval(() => {
+      setSaleIdx((i) => (i + 1) % recentSales.length);
+    }, 5500);
+    return () => window.clearInterval(id);
+  }, [recentSales.length, salePaused, saleDismissed, drawerOpen, searchOpen]);
+
+  function dismissLiveSales() {
+    setSaleDismissed(true);
+    try {
+      sessionStorage.setItem("popo-live-sales-dismissed", "1");
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function openDrawerFor(categoryId: number, productId?: number) {
     const list = productsByCategory.get(categoryId) ?? [];
@@ -2337,6 +2406,88 @@ export default function Storefront({
           return typeof document !== "undefined"
             ? createPortal(modalNode, document.body)
             : modalNode;
+        })()}
+
+      {/* ============ LIVE MASKED RECENT SALES TOAST ============ */}
+      {!paused &&
+        !saleDismissed &&
+        !drawerOpen &&
+        !searchOpen &&
+        recentSales.length > 0 &&
+        (() => {
+          const currentSale = recentSales[saleIdx % recentSales.length];
+          if (!currentSale) return null;
+          const matchedProd = catalog?.products.find(
+            (p) => p.id === currentSale.product_id,
+          );
+          const aura = brandAura(
+            currentSale.product_name,
+            saleIdx,
+            matchedProd?.cover,
+          );
+          return (
+            <aside
+              className="popo-live-sale"
+              aria-label="实时成交动态"
+              aria-live="polite"
+              onMouseEnter={() => setSalePaused(true)}
+              onMouseLeave={() => setSalePaused(false)}
+              onFocus={() => setSalePaused(true)}
+              onBlur={() => setSalePaused(false)}
+            >
+              <button
+                type="button"
+                className="popo-live-sale-main"
+                key={`${currentSale.buyer}-${currentSale.product_id}-${currentSale.paid_at}`}
+                onClick={() => {
+                  if (matchedProd && !detail) {
+                    openDrawerFor(matchedProd.category_id, matchedProd.id);
+                  } else {
+                    navigate(`/p/${currentSale.product_id}`);
+                  }
+                }}
+              >
+                <span
+                  className="popo-live-sale-ico"
+                  style={{ background: aura.coverBg }}
+                >
+                  <BoutiqueEmblem
+                    name={currentSale.product_name}
+                    cover={matchedProd?.cover}
+                    size={20}
+                  />
+                  <span className="popo-live-sale-dot" aria-hidden="true" />
+                </span>
+                <span className="popo-live-sale-copy">
+                  <span className="popo-live-sale-top">
+                    <span className="popo-live-sale-buyer">
+                      {currentSale.buyer}
+                    </span>
+                    <span className="popo-live-sale-time">
+                      {formatRelativeSaleTime(currentSale.paid_at)}
+                    </span>
+                  </span>
+                  <span className="popo-live-sale-desc">
+                    购买了{" "}
+                    <strong>
+                      {currentSale.product_name}
+                      {currentSale.quantity > 1
+                        ? ` ×${currentSale.quantity}`
+                        : ""}
+                    </strong>
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="popo-live-sale-close"
+                onClick={dismissLiveSales}
+                aria-label="关闭实时成交提示"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </aside>
+          );
         })()}
 
       {/* ============ COMMAND-K SEARCH MODAL ============ */}

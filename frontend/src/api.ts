@@ -702,6 +702,45 @@ export function track(kind: "visit" | "select", product_id = 0) {
   }).catch(() => {});
 }
 
+export interface RecentSale {
+  buyer: string;
+  product_id: number;
+  product_name: string;
+  quantity: number;
+  paid_at: string;
+}
+
+export async function fetchRecentSales(): Promise<RecentSale[]> {
+  if (demoMode) {
+    const now = Date.now();
+    return [
+      {
+        buyer: "1233***@qq.com",
+        product_id: 1,
+        product_name: "ChatGPT Plus 一个月直充",
+        quantity: 1,
+        paid_at: new Date(now - 2 * 60_000).toISOString(),
+      },
+      {
+        buyer: "yngo***@outlook.com",
+        product_id: 2,
+        product_name: "Claude Pro 一个月直充",
+        quantity: 1,
+        paid_at: new Date(now - 9 * 60_000).toISOString(),
+      },
+      {
+        buyer: "8942***@163.com",
+        product_id: 3,
+        product_name: "Gemini AI Pro 美区月付",
+        quantity: 1,
+        paid_at: new Date(now - 21 * 60_000).toISOString(),
+      },
+    ];
+  }
+  const data = await api<RecentSale[]>("/sales/recent");
+  return Array.isArray(data) ? data : [];
+}
+
 export async function subscribeProductAlert(
   email: string,
   kind: "all" | "restock",

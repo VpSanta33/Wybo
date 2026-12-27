@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -542,5 +543,102 @@ INSERT INTO products (category_id,name,enabled,price_cents,delivery_mode,stock) 
 	must(json.Unmarshal(capW.Body.Bytes(), &feed))
 	if len(feed.Items) != 500 {
 		t.Fatalf("expected cap at 500 items, got %d", len(feed.Items))
+	}
+}
+
+func TestPublicRecentSalesMaskedAndStationScoped(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "sales.db")+"?_pragma=synchronous(OFF)&_pragma=journal_mode(MEMORY)&_pragma=temp_store(MEMORY)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	must(err)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	must(model.AutoMigrate(db))
+
+	cfg := &config.Config{}
+	cfg.Server.PublicHost, cfg.Server.StationRoot, cfg.Server.Mode = "shop.example.test", "example.test", "release"
+	cfg.Server.FrontendIndex = filepath.Join(dir, "index.html")
+	cfg.Upload.Dir = dir
+	svc := service.New(db, cfg, zap.NewNop())
+
+	// Masking unit checks
+	if got := service.MaskPublicBuyer("1233456@qq.com"); got != "1233***@qq.com" {
+		t.Fatalf("expected 1233***@qq.com, got %q", got)
+	}
+	if got := service.MaskPublicBuyer("ab@qq.com"); got != "a***@qq.com" {
+		t.Fatalf("expected a***@qq.com, got %q", got)
+	}
+	if got := service.MaskPublicBuyer("13800138056"); got != "138****56" {
+		t.Fatalf("expected 138****56, got %q", got)
+	}
+
+	pMain := model.Product{Name: "ChatGPT Plus 1个月", CategoryID: 1, PriceCents: 11500, DeliveryMode: model.DeliveryAuto, Stock: 5, Enabled: true}
+	pDisabled := model.Product{Name: "已下架商品", CategoryID: 1, PriceCents: 1000, DeliveryMode: model.DeliveryAuto, Stock: 5, Enabled: true}
+	must(db.Create(&pMain).Error)
+	must(db.Create(&pDisabled).Error)
+	must(db.Model(&pDisabled).Update("enabled", false).Error)
+
+	station := model.Station{Slug: "sub", SiteName: "分站小铺", SiteBrand: "Sub", Status: "active", Email: "s@example.test"}
+	_, err = svc.CreateStation(&station, 0, 0)
+	must(err)
+	must(svc.SaveStationProduct(station.ID, model.StationProduct{ProductID: pMain.ID, WholesaleCents: 10000, RetailCents: 12000, Authorized: true, Listed: true}, true))
+
+	now := time.Now().UTC()
+	paid1 := now.Add(-2 * time.Minute)
+	paid2 := now.Add(-10 * time.Minute)
+	paidStation := now.Add(-1 * time.Minute)
+
+	seedOrder := func(o model.Order, prodID uint, prodName string, qty int) {
+		must(db.Create(&o).Error)
+		must(db.Create(&model.OrderItem{OrderID: o.ID, ProductID: prodID, ProductName: prodName, Quantity: qty, UnitPriceCents: 11500}).Error)
+	}
+	// Main shop real paid order (must appear masked)
+	seedOrder(model.Order{OrderNo: "ORD-MAIN-1", Status: model.OrderCompleted, Contact: "1233456@qq.com", Email: "1233456@qq.com", TotalCents: 11500, PaidAt: &paid1}, pMain.ID, pMain.Name, 1)
+	// Main shop pending / refunded / peer_wallet / disabled product orders (must be excluded)
+	seedOrder(model.Order{OrderNo: "ORD-PEND", Status: model.OrderPending, Contact: "pending@qq.com", TotalCents: 11500}, pMain.ID, pMain.Name, 1)
+	seedOrder(model.Order{OrderNo: "ORD-REF", Status: model.OrderCompleted, Contact: "refund@qq.com", TotalCents: 11500, RefundedCents: 11500, PaidAt: &paid2}, pMain.ID, pMain.Name, 1)
+	seedOrder(model.Order{OrderNo: "ORD-PEER", Status: model.OrderCompleted, Contact: "peer@qq.com", PayMethod: "peer_wallet", TotalCents: 11500, PaidAt: &paid2}, pMain.ID, pMain.Name, 1)
+	seedOrder(model.Order{OrderNo: "ORD-DIS", Status: model.OrderCompleted, Contact: "dis@qq.com", TotalCents: 1000, PaidAt: &paid2}, pDisabled.ID, pDisabled.Name, 1)
+	// Sub-station order (must ONLY appear on sub.example.test, NOT on main shop)
+	seedOrder(model.Order{OrderNo: "ORD-SUB-1", StationID: &station.ID, Status: model.OrderCompleted, Contact: "station999@gmail.com", Email: "station999@gmail.com", TotalCents: 12000, PaidAt: &paidStation}, pMain.ID, pMain.Name, 2)
+
+	r := New(db, cfg, zap.NewNop())
+	fetchSales := func(host string) (string, []service.RecentSaleItem) {
+		req := httptest.NewRequest("GET", "https://"+host+"/api/v1/sales/recent", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("%s /api/v1/sales/recent status=%d body=%s", host, w.Code, w.Body.String())
+		}
+		var resp struct {
+			Code int                      `json:"code"`
+			Data []service.RecentSaleItem `json:"data"`
+		}
+		must(json.Unmarshal(w.Body.Bytes(), &resp))
+		return w.Body.String(), resp.Data
+	}
+
+	mainRaw, mainItems := fetchSales("shop.example.test")
+	if len(mainItems) != 1 || mainItems[0].Buyer != "1233***@qq.com" || mainItems[0].ProductName != pMain.Name || mainItems[0].Quantity != 1 {
+		t.Fatalf("unexpected main recent sales: %+v raw=%s", mainItems, mainRaw)
+	}
+	if strings.Contains(mainRaw, "1233456@qq.com") || strings.Contains(mainRaw, "ORD-MAIN-1") || strings.Contains(mainRaw, "station999") {
+		t.Fatalf("sensitive info or sub-station order leaked in main recent sales: %s", mainRaw)
+	}
+
+	subRaw, subItems := fetchSales("sub.example.test")
+	if len(subItems) != 1 || subItems[0].Buyer != "stat***@gmail.com" || subItems[0].Quantity != 2 {
+		t.Fatalf("unexpected sub-station recent sales: %+v raw=%s", subItems, subRaw)
+	}
+	if strings.Contains(subRaw, "station999@gmail.com") || strings.Contains(subRaw, "1233***@qq.com") {
+		t.Fatalf("raw email or main order leaked in sub-station sales: %s", subRaw)
 	}
 }

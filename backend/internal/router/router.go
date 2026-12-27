@@ -54,6 +54,7 @@ func New(db *gorm.DB, cfg *config.Config, logger *zap.Logger) *gin.Engine {
 		api.GET("/products", h.Products)
 		api.GET("/products/:id", h.ProductDetail)
 		api.GET("/announcements", h.Announcements)
+		api.GET("/sales/recent", middleware.RateLimit(60, time.Minute), h.RecentSales)
 		api.GET("/gateways", h.PublicGateways)
 		api.POST("/visits", middleware.RateLimit(120, time.Minute), h.RecordVisit)
 		api.POST("/agent/login", middleware.RateLimit(10, time.Minute), h.AgentLogin)

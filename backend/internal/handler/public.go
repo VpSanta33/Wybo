@@ -104,6 +104,16 @@ func (h *Handler) Announcements(c *gin.Context) {
 	response.OK(c, list)
 }
 
+// RecentSales 返回脱敏后的实时成交记录，仅含脱敏买家标识、商品与成交时间
+func (h *Handler) RecentSales(c *gin.Context) {
+	list, err := h.publicService(c).RecentPublicSales(12)
+	if err != nil {
+		response.Error(c, 500, "查询失败")
+		return
+	}
+	response.OK(c, list)
+}
+
 // CreateOrder 创建订单
 func (h *Handler) CreateOrder(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
