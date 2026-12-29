@@ -179,11 +179,13 @@ export function StationBrandFields({
   onChange,
   onUpload,
   disabled = false,
+  section = "all",
 }: {
   value: Station;
   onChange: (v: Station) => void;
   onUpload?: (file: File) => Promise<string>;
   disabled?: boolean;
+  section?: "all" | "basic" | "optional";
 }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -203,117 +205,150 @@ export function StationBrandFields({
       setUploading(false);
     }
   }
+  const showBasic = section === "all" || section === "basic";
+  const showOptional = section === "all" || section === "optional";
   return (
     <fieldset disabled={disabled || uploading}>
-      <div className="a-form-grid">
-        <Field label="店铺名称">
-          <input
-            required
-            maxLength={60}
-            value={value.site_name}
-            onChange={(e) => onChange({ ...value, site_name: e.target.value })}
-          />
-        </Field>
-        <Field label="品牌简称">
-          <input
-            required
-            maxLength={60}
-            value={value.site_brand}
-            onChange={(e) => onChange({ ...value, site_brand: e.target.value })}
-          />
-        </Field>
-      </div>
-      {onUpload && (
-        <div className="station-brand-uploads">
-          {(
-            [
-              ["site_logo", "店铺 Logo"],
-              ["site_favicon", "浏览器图标"],
-            ] as const
-          ).map(([key, label]) => (
-            <div className="station-upload" key={key}>
-              <SiteLogo url={value[key]} />
-              <label>
-                {label}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif"
-                  onChange={(e) => {
-                    void upload(e.target.files?.[0], key);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="a-button"
-                onClick={() => onChange({ ...value, [key]: "" })}
-              >
-                恢复默认
-              </button>
+      {showBasic && (
+        <>
+          <div className="a-form-grid">
+            <Field label="店铺名称" hint="展示在分站首页与浏览器标题">
+              <input
+                required
+                maxLength={60}
+                placeholder="例如 小爱 AI 精选铺"
+                value={value.site_name}
+                onChange={(e) =>
+                  onChange({ ...value, site_name: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="品牌简称" hint="展示在顶部导航与邮件落款">
+              <input
+                required
+                maxLength={60}
+                placeholder="例如 小爱精选"
+                value={value.site_brand}
+                onChange={(e) =>
+                  onChange({ ...value, site_brand: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          {onUpload && (
+            <div className="station-brand-uploads">
+              {(
+                [
+                  ["site_logo", "店铺 Logo"],
+                  ["site_favicon", "浏览器图标"],
+                ] as const
+              ).map(([key, label]) => (
+                <div className="station-upload" key={key}>
+                  <SiteLogo url={value[key]} />
+                  <label>
+                    {label}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/gif"
+                      onChange={(e) => {
+                        void upload(e.target.files?.[0], key);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="a-button"
+                    onClick={() => onChange({ ...value, [key]: "" })}
+                  >
+                    恢复默认
+                  </button>
+                </div>
+              ))}
+              <small>
+                PNG、JPG 或 GIF，最大 2 MB；上传完成后保存设置。
+                {uploading && " 正在上传…"}
+              </small>
             </div>
-          ))}
-          <small>
-            PNG、JPG 或 GIF，最大 2 MB；上传完成后保存设置。
-            {uploading && " 正在上传…"}
-          </small>
-        </div>
+          )}
+        </>
       )}
-      <Field label="店铺介绍">
-        <textarea
-          maxLength={1000}
-          rows={2}
-          value={value.site_desc}
-          onChange={(e) => onChange({ ...value, site_desc: e.target.value })}
-        />
-      </Field>
-      <Field label="店铺公告">
-        <textarea
-          maxLength={4000}
-          rows={3}
-          value={value.announcement}
-          onChange={(e) => onChange({ ...value, announcement: e.target.value })}
-        />
-      </Field>
-      <div className="a-form-grid">
-        {supportChannels.map(({ key, label, hint }) => (
-          <Field key={key} label={label} hint={hint}>
-            <input
-              name={key}
-              maxLength={255}
-              value={value[key] || ""}
-              onChange={(e) => onChange({ ...value, [key]: e.target.value })}
+      {showOptional && (
+        <>
+          <div className="a-form-grid">
+            <Field label="店铺介绍">
+              <textarea
+                maxLength={1000}
+                rows={2}
+                placeholder="一句话介绍本店主营商品与发货保障"
+                value={value.site_desc}
+                onChange={(e) =>
+                  onChange({ ...value, site_desc: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="店铺公告">
+              <textarea
+                maxLength={4000}
+                rows={2}
+                placeholder="选填，展示在分站前台公告位"
+                value={value.announcement}
+                onChange={(e) =>
+                  onChange({ ...value, announcement: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          <div className="a-form-grid">
+            {supportChannels.map(({ key, label, hint }) => (
+              <Field key={key} label={label} hint={hint}>
+                <input
+                  name={key}
+                  maxLength={255}
+                  value={value[key] || ""}
+                  onChange={(e) =>
+                    onChange({ ...value, [key]: e.target.value })
+                  }
+                />
+              </Field>
+            ))}
+          </div>
+          <div className="a-form-grid">
+            <Field label="其他联系方式或客服说明">
+              <input
+                maxLength={1000}
+                placeholder="如营业时间、微信或工单说明"
+                value={value.customer_service}
+                onChange={(e) =>
+                  onChange({ ...value, customer_service: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="默认兑换地址" hint="留空时沿用主站商品的兑换入口">
+              <input
+                type="url"
+                maxLength={1000}
+                placeholder="https://..."
+                value={value.default_redeem_url}
+                onChange={(e) =>
+                  onChange({ ...value, default_redeem_url: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          <Field label="默认兑换说明">
+            <textarea
+              maxLength={4000}
+              rows={2}
+              placeholder="选填，展示在发货邮件与分站订单页"
+              value={value.redeem_guide}
+              onChange={(e) =>
+                onChange({ ...value, redeem_guide: e.target.value })
+              }
             />
           </Field>
-        ))}
-      </div>
-      <Field label="其他联系方式或客服说明">
-        <input
-          maxLength={1000}
-          value={value.customer_service}
-          onChange={(e) =>
-            onChange({ ...value, customer_service: e.target.value })
-          }
-        />
-      </Field>
-      <Field label="兑换地址" hint="留空时使用主站商品的兑换入口。">
-        <input
-          type="url"
-          maxLength={1000}
-          value={value.default_redeem_url}
-          onChange={(e) =>
-            onChange({ ...value, default_redeem_url: e.target.value })
-          }
-        />
-      </Field>
-      <Field label="兑换说明">
-        <textarea
-          maxLength={4000}
-          rows={3}
-          value={value.redeem_guide}
-          onChange={(e) => onChange({ ...value, redeem_guide: e.target.value })}
-        />
-      </Field>
+        </>
+      )}
       {error && <Banner>{error}</Banner>}
     </fieldset>
   );

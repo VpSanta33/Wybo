@@ -3642,10 +3642,19 @@
   border: 0;
   border-radius: 26px;
   box-shadow: 0 32px 72px rgba(15, 23, 42, 0.24);
+  outline: none;
+  overflow: hidden;
+}
+.a-root dialog.modal.modal-wide {
+  width: min(740px, calc(100vw - 32px));
+}
+.a-root dialog.modal:focus,
+.a-root dialog.modal:focus-visible {
+  outline: none;
 }
 .a-root dialog::backdrop {
-  background: rgba(15, 23, 42, 0.34);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(4px);
 }
 .a-price-preview {
   background: var(--a-mint-soft);
