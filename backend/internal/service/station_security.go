@@ -30,6 +30,9 @@ func (s *Service) StationLogin(password, code string) (string, error) {
 		return "", errors.New("密码不正确或账号尚未激活")
 	}
 	if a.TOTPSecret != "" {
+		if strings.TrimSpace(code) == "" {
+			return "", ErrTOTPRequired
+		}
 		secret, err := s.unseal(a.TOTPSecret)
 		if err != nil {
 			return "", ErrUnauthorized

@@ -122,12 +122,18 @@ func validTOTP(secret, code string, now time.Time) (int64, bool) {
 	return 0, false
 }
 
+// ErrTOTPRequired signals that username/password succeeded and a 6-digit TOTP code is required to complete login.
+var ErrTOTPRequired = errors.New("请输入 6 位两步验证码")
+
 func (s *Service) AuthenticateSecure(username, password, code string) (*model.Admin, error) {
 	a, err := s.AuthenticateAdmin(username, password)
 	if err != nil {
 		return nil, err
 	}
 	if a.TOTPSecret != "" {
+		if strings.TrimSpace(code) == "" {
+			return nil, ErrTOTPRequired
+		}
 		secret, err := s.unseal(a.TOTPSecret)
 		if err != nil {
 			return nil, ErrUnauthorized

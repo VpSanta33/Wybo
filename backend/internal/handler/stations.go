@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/wybo/backend/internal/model"
 	"github.com/wybo/backend/internal/service"
@@ -84,6 +85,10 @@ func (h *Handler) StationLogin(c *gin.Context) {
 		return
 	}
 	token, e := h.publicService(c).StationLogin(req.Password, req.Code)
+	if errors.Is(e, service.ErrTOTPRequired) {
+		response.OK(c, gin.H{"requires_2fa": true})
+		return
+	}
 	reply(c, gin.H{"token": token}, e)
 }
 func (h *Handler) StationDashboard(c *gin.Context) {

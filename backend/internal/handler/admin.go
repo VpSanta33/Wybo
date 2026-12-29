@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,10 @@ func (h *Handler) AdminLogin(c *gin.Context) {
 	}
 	admin, err := h.svc.AuthenticateSecure(req.Username, req.Password, req.Code)
 	if err != nil {
+		if errors.Is(err, service.ErrTOTPRequired) {
+			response.OK(c, gin.H{"requires_2fa": true})
+			return
+		}
 		response.Error(c, 401, err.Error())
 		return
 	}

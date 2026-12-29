@@ -316,21 +316,39 @@ function Login({ onLogin }: { onLogin: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [need2FA, setNeed2FA] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const d = await adminApi<{ token: string }>("/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password, code }),
-      });
+      const d = await adminApi<{ token?: string; requires_2fa?: boolean }>(
+        "/login",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            username,
+            password,
+            code: need2FA ? code.trim() : "",
+          }),
+        },
+      );
+      if (d.requires_2fa) {
+        setNeed2FA(true);
+        setCode("");
+        return;
+      }
+      if (!d.token) {
+        throw new Error("登录响应异常，请重试");
+      }
       sessionStorage.setItem(TOKEN_KEY, d.token);
       onLogin();
     } catch (e) {
       setError((e as Error).message);
+      if (need2FA) setCode("");
     } finally {
       setBusy(false);
     }
@@ -376,46 +394,87 @@ function Login({ onLogin }: { onLogin: () => void }) {
         <span className="a-login-mark">
           <SiteLogo url={site.site_logo} /> {site.site_brand || site.site_name}
         </span>
-        <h2>商家登录</h2>
-        <p>使用管理员账号登录。</p>
+        <h2>{need2FA ? "两步安全验证" : "商家登录"}</h2>
+        <p>
+          {need2FA
+            ? "账号密码已通过验证，请输入验证器中的 6 位动态码。"
+            : "使用管理员账号登录。"}
+        </p>
         <form onSubmit={submit}>
           {error && <Banner>{error}</Banner>}
-          <label>
-            管理员账号
-            <input
-              required
-              autoComplete="username"
-              autoFocus
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="请输入管理员账号"
-            />
-          </label>
-          <label>
-            登录密码
-            <input
-              required
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="请输入登录密码"
-            />
-          </label>
-          <label>
-            两步验证码 <small>已绑定验证器时填写</small>
-            <input
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="6 位验证码（可选）"
-            />
-          </label>
-          <button className="a-button primary" disabled={busy}>
-            {busy ? "正在验证…" : "进入商家工作台"}
+          {!need2FA ? (
+            <>
+              <label>
+                管理员账号
+                <input
+                  required
+                  autoComplete="username"
+                  autoFocus
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="请输入管理员账号"
+                />
+              </label>
+              <label>
+                登录密码
+                <input
+                  required
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="请输入登录密码"
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <div className="a-login-2fa-account">
+                <span>
+                  <ShieldCheck size={15} />
+                  当前账号：<strong>{username}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="a-text-button"
+                  disabled={busy}
+                  onClick={() => {
+                    setNeed2FA(false);
+                    setCode("");
+                    setError("");
+                  }}
+                >
+                  切换账号
+                </button>
+              </div>
+              <label>
+                6 位两步验证码
+                <input
+                  required
+                  autoFocus
+                  className="a-login-2fa-input"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) =>
+                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  placeholder="000000"
+                />
+              </label>
+            </>
+          )}
+          <button
+            className="a-button primary"
+            disabled={busy || (need2FA && code.length < 6)}
+          >
+            {busy
+              ? "正在验证…"
+              : need2FA
+                ? "验证并进入工作台"
+                : "进入商家工作台"}
             <ChevronRight size={17} />
           </button>
         </form>

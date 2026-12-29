@@ -107,21 +107,35 @@ function Login({ onLogin }: { onLogin: () => void }) {
   const { site } = useSite();
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [need2FA, setNeed2FA] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const r = await stationApi<{ token: string }>("/login", {
-        method: "POST",
-        body: JSON.stringify({ password, code }),
-      });
+      const r = await stationApi<{ token?: string; requires_2fa?: boolean }>(
+        "/login",
+        {
+          method: "POST",
+          body: JSON.stringify({ password, code: need2FA ? code.trim() : "" }),
+        },
+      );
+      if (r.requires_2fa) {
+        setNeed2FA(true);
+        setCode("");
+        return;
+      }
+      if (!r.token) {
+        throw new Error("登录响应异常，请重试");
+      }
       sessionStorage.setItem(STATION_TOKEN, r.token);
       onLogin();
     } catch (e) {
       setError((e as Error).message);
+      if (need2FA) setCode("");
     } finally {
       setBusy(false);
     }
@@ -135,7 +149,9 @@ function Login({ onLogin }: { onLogin: () => void }) {
         分站工作台
       </h1>
       <p className="station-note">
-        使用激活时设置的密码登录，管理自己的商品与收益。
+        {need2FA
+          ? "密码已验证，请输入验证器中的 6 位两步验证码。"
+          : "使用激活时设置的密码登录，管理自己的商品与收益。"}
       </p>
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
@@ -145,29 +161,59 @@ function Login({ onLogin }: { onLogin: () => void }) {
             autoComplete="username"
             value={site.station_slug || ""}
           />
-          <Field label="登录密码">
-            <input
-              required
-              type="password"
-              autoComplete="current-password"
-              maxLength={72}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
-          <Field label="2FA 验证码（已开启时填写）">
-            <input
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              pattern="[0-9]{6}"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-          </Field>
+          {!need2FA ? (
+            <Field label="登录密码">
+              <input
+                required
+                autoFocus
+                type="password"
+                autoComplete="current-password"
+                maxLength={72}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <>
+              <Field label="6 位两步验证码">
+                <input
+                  required
+                  autoFocus
+                  className="a-login-2fa-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  placeholder="000000"
+                  value={code}
+                  onChange={(e) =>
+                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                />
+              </Field>
+              <button
+                type="button"
+                className="a-text-button"
+                onClick={() => {
+                  setNeed2FA(false);
+                  setCode("");
+                  setError("");
+                }}
+              >
+                返回重新输入密码
+              </button>
+            </>
+          )}
           {error && <Banner>{error}</Banner>}
-          <button className="a-button primary">
-            {busy ? "正在验证…" : "进入分站后台"}
+          <button
+            className="a-button primary"
+            disabled={busy || (need2FA && code.length < 6)}
+          >
+            {busy
+              ? "正在验证…"
+              : need2FA
+                ? "验证并进入分站后台"
+                : "进入分站后台"}
           </button>
         </fieldset>
       </form>
