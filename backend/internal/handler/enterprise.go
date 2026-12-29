@@ -209,6 +209,16 @@ func (h *Handler) CustomerReplyTicket(c *gin.Context) {
 	}
 	reply(c, nil, h.publicService(c).ReplyTicketWithImages(c.Param("number"), req.Content, "open", false, false, c.Param("orderNo"), req.Contact, req.Images))
 }
+func (h *Handler) CustomerCloseTicket(c *gin.Context) {
+	var req struct {
+		Contact string `json:"contact"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	reply(c, nil, h.publicService(c).CustomerCloseTicket(c.Param("orderNo"), req.Contact, c.Param("number")))
+}
 func (h *Handler) AdminTickets(c *gin.Context) {
 	v, e := h.svc.AdminTickets(c.Param("number"))
 	reply(c, v, e)
@@ -240,4 +250,52 @@ func (h *Handler) AdminReplyTicket(c *gin.Context) {
 		return
 	}
 	reply(c, nil, h.svc.ReplyTicketWithImages(c.Param("number"), req.Content, req.Status, req.Internal, true, "", "", req.Images))
+}
+func (h *Handler) AdminUpdateTicketStatus(c *gin.Context) {
+	var req struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	reply(c, nil, h.svc.UpdateTicketStatus(c.Param("number"), req.Status, req.Reason))
+}
+func (h *Handler) AdminTicketSettings(c *gin.Context) {
+	hours, scope := h.svc.TicketAutoCloseConfig()
+	response.OK(c, gin.H{
+		"auto_close_hours": hours,
+		"auto_close_scope": scope,
+	})
+}
+func (h *Handler) AdminUpdateTicketSettings(c *gin.Context) {
+	var req struct {
+		AutoCloseHours int    `json:"auto_close_hours"`
+		AutoCloseScope string `json:"auto_close_scope"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	if req.AutoCloseScope == "" {
+		req.AutoCloseScope = "waiting"
+	}
+	err := h.svc.UpdateSettings(map[string]string{
+		"ticket_auto_close_hours": strconv.Itoa(req.AutoCloseHours),
+		"ticket_auto_close_scope": req.AutoCloseScope,
+	})
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	hours, scope := h.svc.TicketAutoCloseConfig()
+	response.OK(c, gin.H{
+		"auto_close_hours": hours,
+		"auto_close_scope": scope,
+	})
+}
+func (h *Handler) AdminCloseExpiredTickets(c *gin.Context) {
+	closed, err := h.svc.CloseExpiredTickets()
+	reply(c, gin.H{"closed": closed}, err)
 }

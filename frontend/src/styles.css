@@ -7898,3 +7898,35 @@ input[type="radio"] {
   justify-content: center;
   cursor: pointer;
 }
+.support-ticket-toggle span.is-resolved {
+  color: #059669;
+}
+.support-ticket-toggle span.is-closed {
+  color: #64748b;
+}
+.support-thread-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.support-message.from-system {
+  background: #f8fafc;
+  border: 1px dashed rgba(100, 116, 139, 0.35);
+  color: #475569;
+}
+.support-closed-note {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.support-thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}

@@ -1047,3 +1047,17 @@
     padding: 22px 18px 24px;
   }
 }
+.station-ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 32px;
+  margin-bottom: 12px;
+}
+.station-message.is-system {
+  background: #f8fafc;
+  border: 1px dashed rgba(100, 116, 139, 0.32);
+  color: #475569;
+}

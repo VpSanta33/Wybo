@@ -17,6 +17,7 @@ var allowedSettings = map[string]bool{
 	"site_name": true, "site_brand": true, "site_seo_title": true, "site_logo": true, "site_favicon": true, "site_footer": true, "site_desc": true, "announcement": true,
 	"customer_service": true, "support_qq_group": true, "support_qq": true, "support_telegram": true, "support_whatsapp": true,
 	"station_apply_enabled": true, "default_redeem_url": true, "site_url": true, "bigejia_enabled": true, "bigejia_verify": true,
+	"ticket_auto_close_hours": true, "ticket_auto_close_scope": true,
 	"cdk_redeem_mode": true, "cdk_redeem_base_url": true, "cdk_reminder_enabled": true, "cdk_reminder_delay_minutes": true, "zovocard_api_key": true,
 	"abandoned_reminder_enabled": true, "abandoned_reminder_delay_minutes": true,
 	"renewal_reminder_enabled": true, "renewal_reminder_lead_days": true, "renewal_coupon_code": true,
@@ -104,6 +105,8 @@ func (s *Service) GetSettings() (map[string]string, error) {
 	m["renewal_coupon_code"] = s.setting("renewal_coupon_code", "")
 	m["bigejia_enabled"] = s.setting("bigejia_enabled", "true")
 	m["bigejia_verify"] = s.setting("bigejia_verify", defaultBigejiaVerify)
+	m["ticket_auto_close_hours"] = s.setting("ticket_auto_close_hours", "72")
+	m["ticket_auto_close_scope"] = s.setting("ticket_auto_close_scope", "waiting")
 	m["tg_channel_enabled"] = s.setting("tg_channel_enabled", "false")
 	m["tg_channel_chat_id"] = s.setting("tg_channel_chat_id", "")
 	m["tg_channel_url"] = s.setting("tg_channel_url", "")
@@ -219,6 +222,15 @@ func (s *Service) UpdateSettings(values map[string]string) error {
 		}
 		if k == "bigejia_verify" && (utf8.RuneCountInString(v) > 120 || strings.ContainsFunc(v, unicode.IsControl)) {
 			return errors.New("比个价验证码最多 120 个字符，不能包含换行或控制字符")
+		}
+		if k == "ticket_auto_close_hours" {
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 0 || n > 720 {
+				return errors.New("工单超时关闭时长须在 0–720 小时之间（0 表示关闭自动超时）")
+			}
+		}
+		if k == "ticket_auto_close_scope" && v != "waiting" && v != "waiting_resolved" && v != "all_active" {
+			return errors.New("工单超时关闭范围配置无效")
 		}
 		if (k == "turnstile_enabled" || k == "station_apply_enabled" || k == "bigejia_enabled" || k == "tg_channel_enabled" || k == "tg_auto_broadcast_new") && v != "true" && v != "false" {
 			return errors.New("开关配置无效")

@@ -237,6 +237,11 @@ func (s *Service) StartOperations(ctx context.Context) {
 				if err := s.CloseExpiredOrders(); err != nil {
 					s.Audit(0, "expiration.failed", "orders", 500)
 				}
+				if closed, err := s.CloseExpiredTickets(); err != nil {
+					s.Audit(0, "tickets.auto_close_failed", "tickets", 500)
+				} else if closed > 0 {
+					s.Audit(0, "tickets.auto_closed", fmt.Sprintf("count=%d", closed), 200)
+				}
 				s.AutoDeliver()
 				s.QueueUnredeemedReminders()
 				s.QueueAbandonedOrderReminders()

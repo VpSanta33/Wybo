@@ -774,11 +774,34 @@ function Tickets() {
       setBusy(false);
     }
   }
+  async function updateStatus(nextStatus: "closed" | "open") {
+    if (!detail || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await stationApi(
+        `/admin/tickets/${encodeURIComponent(detail.ticket.number)}/status`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ status: nextStatus }),
+        },
+      );
+      const updated = await stationApi<TicketDetail>(
+        `/admin/tickets/${encodeURIComponent(detail.ticket.number)}`,
+      );
+      setDetail(updated);
+      q.reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <>
       <PageHeading
         title="售后工单"
-        description="回复本店顾客。涉及补卡、退款与交付的问题请联系主站处理。"
+        description="回复本店顾客，支持手动关闭或重开工单。涉及补卡、退款与交付的问题请联系主站处理。"
       />
       <QueryState {...q} />
       {error && !detail && <Banner>{error}</Banner>}
@@ -810,13 +833,46 @@ function Tickets() {
           }}
         >
           <div className="station-modal-pad">
-            <h2>{detail.ticket.subject}</h2>
-            <p className="station-note">订单 {detail.ticket.order_no}</p>
+            <div className="station-ticket-head">
+              <div>
+                <h2>{detail.ticket.subject}</h2>
+                <p className="station-note">订单 {detail.ticket.order_no}</p>
+              </div>
+              <div className="a-ticket-dialog-actions">
+                <Status value={detail.ticket.status} />
+                {detail.ticket.status !== "closed" ? (
+                  <button
+                    type="button"
+                    className="a-button"
+                    disabled={busy}
+                    onClick={() => void updateStatus("closed")}
+                  >
+                    手动关闭
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="a-button"
+                    disabled={busy}
+                    onClick={() => void updateStatus("open")}
+                  >
+                    重新开启
+                  </button>
+                )}
+              </div>
+            </div>
             {detail.messages.map((m) => (
-              <article className="station-message" key={m.id}>
+              <article
+                className={`station-message ${m.author === "system" ? "is-system" : ""}`}
+                key={m.id}
+              >
                 <small>
-                  {m.author === "customer" ? "顾客" : "店铺客服"} ·{" "}
-                  {shortDate(m.created_at)}
+                  {m.author === "customer"
+                    ? "顾客"
+                    : m.author === "system"
+                      ? "系统记录"
+                      : "店铺客服"}{" "}
+                  · {shortDate(m.created_at)}
                 </small>
                 {m.content && <p>{m.content}</p>}
                 <TicketImageGallery images={m.images} />
@@ -852,6 +908,7 @@ function Tickets() {
                   <option value="waiting">等待顾客回复</option>
                   <option value="open">继续处理中</option>
                   <option value="resolved">已解决</option>
+                  <option value="closed">已关闭</option>
                 </select>
               </Field>
               {error && <Banner>{error}</Banner>}

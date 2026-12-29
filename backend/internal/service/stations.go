@@ -520,6 +520,12 @@ func (s *Service) StationReplyTicketWithImages(number, content, status string, i
 	}
 	return s.ReplyTicketWithImages(number, content, status, false, true, "", "", images)
 }
+func (s *Service) StationUpdateTicketStatus(number, status, reason string) error {
+	if _, e := s.StationTickets(number); e != nil {
+		return e
+	}
+	return s.UpdateTicketStatus(number, status, reason)
+}
 func (s *Service) StationAudit(action string) {
 	if s.station != nil {
 		s.db.Create(&model.StationAudit{StationID: s.station.ID, Action: action})

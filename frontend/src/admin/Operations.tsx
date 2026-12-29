@@ -16,6 +16,9 @@ import {
   Lock,
   Send,
   Zap,
+  Clock,
+  RotateCcw,
+  XCircle,
 } from "lucide-react";
 import { useAccess } from "./access";
 import { Modal } from "../components";
@@ -2392,27 +2395,156 @@ type Message = {
   internal: boolean;
   created_at: string;
 };
+type TicketAutoCloseSettings = {
+  auto_close_hours: number;
+  auto_close_scope: "waiting" | "waiting_resolved" | "all_active" | string;
+};
+const ticketScopeLabels: Record<string, string> = {
+  waiting: "等待顾客回复",
+  waiting_resolved: "等待回复 / 已解决",
+  all_active: "全部未关闭工单",
+};
 export function Tickets({ notify }: Props) {
   const q = useAdminQuery<Ticket[]>("/tickets");
+  const cfg = useAdminQuery<TicketAutoCloseSettings>("/tickets/settings");
   const [number, setNumber] = useState("");
+  const [filter, setFilter] = useState<string>("all");
+  const [showSettings, setShowSettings] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [actionBusy, setActionBusy] = useState("");
+  const [actionError, setActionError] = useState("");
   useEffect(() => {
     window.addEventListener("wybo-ticket-activity", q.reload);
     return () => window.removeEventListener("wybo-ticket-activity", q.reload);
   }, [q.reload]);
+
+  const rows = q.data || [];
+  const counts = {
+    all: rows.length,
+    open: rows.filter((t) => t.status === "open").length,
+    waiting: rows.filter((t) => t.status === "waiting").length,
+    resolved: rows.filter((t) => t.status === "resolved").length,
+    closed: rows.filter((t) => t.status === "closed").length,
+  };
+  const filtered =
+    filter === "all" ? rows : rows.filter((t) => t.status === filter);
+
+  async function quickStatus(ticket: Ticket, nextStatus: "closed" | "open") {
+    if (actionBusy) return;
+    setActionBusy(ticket.number);
+    setActionError("");
+    try {
+      await adminApi(`/tickets/${encodeURIComponent(ticket.number)}/status`, {
+        method: "PUT",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      q.reload();
+      notify(nextStatus === "closed" ? "工单已手动关闭" : "工单已重新开启");
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setActionBusy("");
+    }
+  }
+
+  async function runCloseExpired() {
+    if (cleaning) return;
+    setCleaning(true);
+    setActionError("");
+    try {
+      const res = await adminApi<{ closed: number }>("/tickets/close-expired", {
+        method: "POST",
+      });
+      q.reload();
+      notify(
+        res.closed > 0
+          ? `已自动关闭 ${res.closed} 条超时工单`
+          : "当前没有超过设定时长的工单",
+      );
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setCleaning(false);
+    }
+  }
+
+  const autoHours = cfg.data?.auto_close_hours ?? 72;
+  const autoScope = cfg.data?.auto_close_scope || "waiting";
+
   return (
     <>
       <PageHeading
         title="售后工单"
-        description="把每一次求助接住，让服务有始有终。"
+        description="把每一次求助接住，支持手动关闭、重开与超时自动关闭。"
       >
+        <button
+          className="a-button"
+          onClick={() => setShowSettings(true)}
+        >
+          <Clock size={15} />
+          超时关闭设置
+        </button>
+        <button
+          className="a-button"
+          disabled={cleaning || autoHours <= 0}
+          onClick={() => void runCloseExpired()}
+        >
+          <XCircle size={15} />
+          {cleaning ? "清理中…" : "立即清理超时"}
+        </button>
         <button className="a-button" onClick={q.reload}>
           <RefreshCw size={15} />
           刷新工单
         </button>
       </PageHeading>
       <section className="a-panel">
+        <div className="a-ticket-toolbar">
+          <div className="a-ticket-filters" role="tablist" aria-label="工单状态筛选">
+            {(
+              [
+                ["all", "全部"],
+                ["open", "待处理"],
+                ["waiting", "等待回复"],
+                ["resolved", "已解决"],
+                ["closed", "已关闭"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={filter === key}
+                className={`a-ticket-filter-pill ${filter === key ? "is-active" : ""}`}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+                <span>{counts[key]}</span>
+              </button>
+            ))}
+          </div>
+          <div className="a-ticket-policy-bar">
+            <Clock size={14} aria-hidden="true" />
+            {autoHours > 0 ? (
+              <span>
+                自动超时关闭：
+                <strong>{ticketScopeLabels[autoScope] || autoScope}</strong> 超{" "}
+                <strong>{autoHours} 小时</strong>无回复自动关闭
+              </span>
+            ) : (
+              <span>自动超时关闭：已停用（仅手动关闭）</span>
+            )}
+            <button
+              type="button"
+              className="a-text-button"
+              onClick={() => setShowSettings(true)}
+            >
+              调整
+            </button>
+          </div>
+        </div>
+        {actionError && <Banner>{actionError}</Banner>}
         <QueryPanel {...q}>
-          {q.data?.length ? (
+          {filtered.length ? (
             <div className="a-table-wrap">
               <table>
                 <thead>
@@ -2425,7 +2557,7 @@ export function Tickets({ notify }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {q.data.map((t) => (
+                  {filtered.map((t) => (
                     <tr key={t.id}>
                       <td>
                         <strong>{t.subject}</strong>
@@ -2437,13 +2569,34 @@ export function Tickets({ notify }: Props) {
                       </td>
                       <td>{shortDate(t.updated_at)}</td>
                       <td>
-                        <button
-                          className="a-table-button"
-                          onClick={() => setNumber(t.number)}
-                        >
-                          <MessageCircle size={14} />
-                          处理
-                        </button>
+                        <div className="a-table-actions">
+                          <button
+                            className="a-table-button"
+                            onClick={() => setNumber(t.number)}
+                          >
+                            <MessageCircle size={14} />
+                            处理
+                          </button>
+                          {t.status !== "closed" ? (
+                            <button
+                              className="a-table-button"
+                              disabled={actionBusy === t.number}
+                              onClick={() => void quickStatus(t, "closed")}
+                            >
+                              <XCircle size={14} />
+                              关闭
+                            </button>
+                          ) : (
+                            <button
+                              className="a-table-button"
+                              disabled={actionBusy === t.number}
+                              onClick={() => void quickStatus(t, "open")}
+                            >
+                              <RotateCcw size={14} />
+                              重开
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -2452,8 +2605,12 @@ export function Tickets({ notify }: Props) {
             </div>
           ) : (
             <Empty
-              title="暂时没有售后工单"
-              text="顾客凭订单号和查询凭证，在「我的订单」中提交问题。"
+              title={rows.length ? "当前筛选下没有工单" : "暂时没有售后工单"}
+              text={
+                rows.length
+                  ? "可切换上方状态标签查看其他工单。"
+                  : "顾客凭订单号和查询凭证，在「我的订单」中提交问题。"
+              }
             />
           )}
         </QueryPanel>
@@ -2462,13 +2619,141 @@ export function Tickets({ notify }: Props) {
         <TicketDialog
           number={number}
           onClose={() => setNumber("")}
-          onSaved={() => {
+          onSaved={(msg) => {
             q.reload();
-            notify("工单回复已保存");
+            notify(msg || "工单回复已保存");
+          }}
+        />
+      )}
+      {showSettings && (
+        <TicketAutoCloseDialog
+          initialHours={autoHours}
+          initialScope={autoScope}
+          onClose={() => setShowSettings(false)}
+          onSaved={() => {
+            setShowSettings(false);
+            cfg.reload();
+            notify("工单超时关闭规则已保存");
           }}
         />
       )}
     </>
+  );
+}
+function TicketAutoCloseDialog({
+  initialHours,
+  initialScope,
+  onClose,
+  onSaved,
+}: {
+  initialHours: number;
+  initialScope: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [hours, setHours] = useState(String(initialHours));
+  const [scope, setScope] = useState(initialScope || "waiting");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const parsed = Number(hours);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 720) {
+      setError("请输入 0–720 之间的整数小时（0 表示关闭自动超时）");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await adminApi("/tickets/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          auto_close_hours: parsed,
+          auto_close_scope: scope,
+        }),
+      });
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="工单超时自动关闭设置"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <form className="a-editor" onSubmit={submit}>
+        <h2>工单超时自动关闭设置</h2>
+        <p>
+          后台定时任务每分钟巡检一次，超过设定时长未有新回复的工单会自动关闭并写入系统记录。
+        </p>
+        {error && <Banner>{error}</Banner>}
+        <Field
+          label="超时关闭时长（小时）"
+          hint="填 0 表示停用自动关闭，范围 0–720 小时（最长 30 天）"
+        >
+          <input
+            type="number"
+            min={0}
+            max={720}
+            step={1}
+            required
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+          />
+        </Field>
+        <div className="a-ticket-presets">
+          {[
+            [0, "停用"],
+            [24, "24 小时"],
+            [48, "48 小时"],
+            [72, "72 小时（推荐）"],
+            [168, "7 天"],
+          ].map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className={`a-ticket-filter-pill ${String(val) === hours ? "is-active" : ""}`}
+              onClick={() => setHours(String(val))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Field
+          label="适用工单范围"
+          hint="推荐使用「仅等待顾客回复」，避免误关顾客尚未得到回复的待处理工单。"
+        >
+          <select value={scope} onChange={(e) => setScope(e.target.value)}>
+            <option value="waiting">仅「等待顾客回复」超时自动关闭（推荐）</option>
+            <option value="waiting_resolved">
+              「等待顾客回复」及「已解决」超时自动关闭
+            </option>
+            <option value="all_active">
+              全部未关闭工单（含待处理）超时自动关闭
+            </option>
+          </select>
+        </Field>
+        <div className="a-form-actions">
+          <button
+            type="button"
+            className="a-button"
+            disabled={busy}
+            onClick={onClose}
+          >
+            取消
+          </button>
+          <button className="a-button primary" disabled={busy}>
+            {busy ? "保存中…" : "保存规则"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function TicketDialog({
@@ -2478,7 +2763,7 @@ function TicketDialog({
 }: {
   number: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (message?: string) => void;
 }) {
   const q = useAdminQuery<{ ticket: Ticket; messages: Message[] }>(
       `/tickets/${number}`,
@@ -2488,6 +2773,8 @@ function TicketDialog({
     [uploading, setUploading] = useState(false),
     [status, setStatus] = useState("waiting"),
     [internal, setInternal] = useState(false),
+    [closePrompt, setClosePrompt] = useState(false),
+    [closeReason, setCloseReason] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
@@ -2533,6 +2820,28 @@ function TicketDialog({
     }
   }
 
+  async function updateTicketStatus(nextStatus: "closed" | "open", reason = "") {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await adminApi(`/tickets/${encodeURIComponent(number)}/status`, {
+        method: "PUT",
+        body: JSON.stringify({ status: nextStatus, reason }),
+      });
+      setClosePrompt(false);
+      setCloseReason("");
+      q.reload();
+      onSaved(nextStatus === "closed" ? "工单已手动关闭" : "工单已重新开启");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isClosed = q.data?.ticket.status === "closed";
+
   return (
     <Modal
       wide
@@ -2542,22 +2851,85 @@ function TicketDialog({
       }}
     >
       <div className="a-editor">
-        <h2>{q.data?.ticket.subject || "售后工单"}</h2>
-        <p>
-          {number} · 订单 {q.data?.ticket.order_no}
-        </p>
+        <div className="a-ticket-dialog-head">
+          <div>
+            <h2>{q.data?.ticket.subject || "售后工单"}</h2>
+            <p>
+              {number} · 订单 {q.data?.ticket.order_no}
+            </p>
+          </div>
+          {q.data && (
+            <div className="a-ticket-dialog-actions">
+              <Status value={q.data.ticket.status} />
+              {!isClosed ? (
+                <button
+                  type="button"
+                  className="a-button"
+                  disabled={busy}
+                  onClick={() => setClosePrompt((v) => !v)}
+                >
+                  <XCircle size={15} />
+                  手动关闭
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="a-button"
+                  disabled={busy}
+                  onClick={() => void updateTicketStatus("open")}
+                >
+                  <RotateCcw size={15} />
+                  重新开启
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {closePrompt && !isClosed && (
+          <div className="a-ticket-close-bar">
+            <input
+              maxLength={120}
+              value={closeReason}
+              onChange={(e) => setCloseReason(e.target.value)}
+              placeholder="可选：填写关闭说明（顾客可见），留空直接关闭"
+            />
+            <button
+              type="button"
+              className="a-button primary"
+              disabled={busy}
+              onClick={() => void updateTicketStatus("closed", closeReason)}
+            >
+              确认关闭
+            </button>
+            <button
+              type="button"
+              className="a-button"
+              disabled={busy}
+              onClick={() => {
+                setClosePrompt(false);
+                setCloseReason("");
+              }}
+            >
+              取消
+            </button>
+          </div>
+        )}
         <QueryPanel {...q}>
           {q.data && (
             <>
               <div className="a-ticket-thread">
                 {q.data.messages.map((m) => (
                   <article
-                    className={`a-ticket-message ${m.internal ? "is-internal" : ""}`}
+                    className={`a-ticket-message ${m.internal ? "is-internal" : ""} ${m.author === "system" ? "is-system" : ""}`}
                     key={m.id}
                   >
                     <div>
                       <strong>
-                        {m.author === "customer" ? "顾客" : "商家"}
+                        {m.author === "customer"
+                          ? "顾客"
+                          : m.author === "system"
+                            ? "系统记录"
+                            : "商家"}
                         {m.internal ? " · 内部备注" : ""}
                       </strong>
                       <small>{shortDate(m.created_at)}</small>
@@ -2567,6 +2939,11 @@ function TicketDialog({
                   </article>
                 ))}
               </div>
+              {isClosed && (
+                <p className="a-ticket-closed-hint">
+                  该工单当前已关闭，顾客无法继续回复。如需继续处理，可点击上方「重新开启」或在下方直接回复并切换状态。
+                </p>
+              )}
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -2585,7 +2962,7 @@ function TicketDialog({
                     setContent("");
                     setImages([]);
                     q.reload();
-                    onSaved();
+                    onSaved("工单回复已保存");
                   } catch (e) {
                     setError((e as Error).message);
                   } finally {
@@ -2624,6 +3001,7 @@ function TicketDialog({
                       <option value="waiting">等待顾客回复</option>
                       <option value="open">处理中</option>
                       <option value="resolved">已解决</option>
+                      <option value="closed">已关闭</option>
                     </select>
                   </Field>
                   <label className="a-check">

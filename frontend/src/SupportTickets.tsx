@@ -1,5 +1,5 @@
 import { useEffect, useState, type ClipboardEvent, type FormEvent } from "react";
-import { MessageCircle, Send, Plus, RefreshCw } from "lucide-react";
+import { MessageCircle, Send, Plus, RefreshCw, CheckCircle2 } from "lucide-react";
 import { api } from "./api";
 import { ErrorMessage } from "./components";
 import {
@@ -165,6 +165,28 @@ export default function SupportTickets({
     }
   }
 
+  async function closeTicket(ticketNumber: string) {
+    if (busy || uploading) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(
+        `/orders/${encodeURIComponent(orderNo)}/tickets/${encodeURIComponent(ticketNumber)}/close`,
+        {
+          method: "POST",
+          body: JSON.stringify({ contact }),
+        },
+      );
+      setReply("");
+      setReplyImages([]);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="support-tickets">
       <div className="support-heading">
@@ -205,25 +227,57 @@ export default function SupportTickets({
                 }}
               >
                 <strong>{t.ticket.subject}</strong>
-                <span>
+                <span
+                  className={
+                    t.ticket.status === "closed"
+                      ? "is-closed"
+                      : t.ticket.status === "resolved"
+                        ? "is-resolved"
+                        : ""
+                  }
+                >
                   {{
                     open: "处理中",
                     waiting: "等待你的回复",
                     resolved: "已解决",
+                    closed: "已关闭",
                   }[t.ticket.status] || t.ticket.status}
                 </span>
               </button>
               {active === t.ticket.number && (
                 <div className="support-thread">
-                  <small>{t.ticket.number}</small>
+                  <div className="support-thread-meta">
+                    <small>{t.ticket.number}</small>
+                    {t.ticket.status !== "closed" && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy || uploading}
+                        onClick={() => void closeTicket(t.ticket.number)}
+                      >
+                        <CheckCircle2 size={14} />
+                        关闭工单
+                      </button>
+                    )}
+                  </div>
                   {t.messages.map((m) => (
                     <div
-                      className={`support-message ${m.author === "merchant" ? "from-merchant" : ""}`}
+                      className={`support-message ${
+                        m.author === "merchant"
+                          ? "from-merchant"
+                          : m.author === "system"
+                            ? "from-system"
+                            : ""
+                      }`}
                       key={m.id}
                     >
                       <div>
                         <b>
-                          {m.author === "merchant" ? "店主回复" : "我的留言"}
+                          {m.author === "merchant"
+                            ? "店主回复"
+                            : m.author === "system"
+                              ? "系统通知"
+                              : "我的留言"}
                         </b>
                         <time>
                           {new Date(m.created_at).toLocaleString("zh-CN")}
@@ -233,41 +287,60 @@ export default function SupportTickets({
                       <TicketImageGallery images={m.images} />
                     </div>
                   ))}
-                  <form onSubmit={submit}>
-                    <label>
-                      继续留言
-                      <textarea
-                        required={replyImages.length === 0}
-                        minLength={replyImages.length === 0 ? 2 : 0}
-                        maxLength={4000}
-                        rows={3}
-                        value={reply}
-                        onChange={(e) => setReply(e.target.value)}
-                        onPaste={(e) =>
-                          handlePaste(e, replyImages, setReplyImages)
+                  {t.ticket.status === "closed" ? (
+                    <p className="support-closed-note">
+                      该工单已关闭。如需继续售后，请点击右上角「提交问题」新建工单。
+                    </p>
+                  ) : (
+                    <form onSubmit={submit}>
+                      <label>
+                        继续留言
+                        <textarea
+                          required={replyImages.length === 0}
+                          minLength={replyImages.length === 0 ? 2 : 0}
+                          maxLength={4000}
+                          rows={3}
+                          value={reply}
+                          onChange={(e) => setReply(e.target.value)}
+                          onPaste={(e) =>
+                            handlePaste(e, replyImages, setReplyImages)
+                          }
+                          placeholder="补充问题或回复店主…（支持 Ctrl+V / ⌘V 直接粘贴截图）"
+                        />
+                      </label>
+                      <TicketImageUploader
+                        images={replyImages}
+                        disabled={busy}
+                        uploading={uploading}
+                        onFiles={(files) =>
+                          void uploadFiles(files, replyImages, setReplyImages)
                         }
-                        placeholder="补充问题或回复店主…（支持 Ctrl+V / ⌘V 直接粘贴截图）"
+                        onRemove={(url) =>
+                          setReplyImages((prev) =>
+                            prev.filter((x) => x !== url),
+                          )
+                        }
                       />
-                    </label>
-                    <TicketImageUploader
-                      images={replyImages}
-                      disabled={busy}
-                      uploading={uploading}
-                      onFiles={(files) =>
-                        void uploadFiles(files, replyImages, setReplyImages)
-                      }
-                      onRemove={(url) =>
-                        setReplyImages((prev) => prev.filter((x) => x !== url))
-                      }
-                    />
-                    <button
-                      className="button button-primary"
-                      disabled={busy || uploading}
-                    >
-                      <Send size={15} />
-                      {busy ? "发送中…" : "发送留言"}
-                    </button>
-                  </form>
+                      <div className="support-thread-actions">
+                        <button
+                          className="button button-primary"
+                          disabled={busy || uploading}
+                        >
+                          <Send size={15} />
+                          {busy ? "发送中…" : "发送留言"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-ghost"
+                          disabled={busy || uploading}
+                          onClick={() => void closeTicket(t.ticket.number)}
+                        >
+                          <CheckCircle2 size={15} />
+                          已解决，关闭工单
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
             </article>

@@ -139,6 +139,17 @@ func (h *Handler) StationReply(c *gin.Context) {
 	}
 	reply(c, nil, h.publicService(c).StationReplyTicketWithImages(c.Param("number"), req.Content, req.Status, req.Images))
 }
+func (h *Handler) StationUpdateTicketStatus(c *gin.Context) {
+	var req struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	reply(c, nil, h.publicService(c).StationUpdateTicketStatus(c.Param("number"), req.Status, req.Reason))
+}
 func (h *Handler) StationSettlement(c *gin.Context) {
 	svc := h.publicService(c)
 	var req struct {
