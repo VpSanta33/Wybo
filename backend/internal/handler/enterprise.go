@@ -185,27 +185,29 @@ func (h *Handler) CustomerTickets(c *gin.Context) {
 }
 func (h *Handler) CustomerCreateTicket(c *gin.Context) {
 	var req struct {
-		Contact string `json:"contact"`
-		Subject string `json:"subject"`
-		Content string `json:"content"`
+		Contact string   `json:"contact"`
+		Subject string   `json:"subject"`
+		Content string   `json:"content"`
+		Images  []string `json:"images"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	v, e := h.publicService(c).CreateTicket(c.Param("orderNo"), req.Contact, req.Subject, req.Content)
+	v, e := h.publicService(c).CreateTicketWithImages(c.Param("orderNo"), req.Contact, req.Subject, req.Content, req.Images)
 	reply(c, v, e)
 }
 func (h *Handler) CustomerReplyTicket(c *gin.Context) {
 	var req struct {
-		Contact string `json:"contact"`
-		Content string `json:"content"`
+		Contact string   `json:"contact"`
+		Content string   `json:"content"`
+		Images  []string `json:"images"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	reply(c, nil, h.publicService(c).ReplyTicket(c.Param("number"), req.Content, "open", false, false, c.Param("orderNo"), req.Contact))
+	reply(c, nil, h.publicService(c).ReplyTicketWithImages(c.Param("number"), req.Content, "open", false, false, c.Param("orderNo"), req.Contact, req.Images))
 }
 func (h *Handler) AdminTickets(c *gin.Context) {
 	v, e := h.svc.AdminTickets(c.Param("number"))
@@ -228,13 +230,14 @@ func (h *Handler) AdminTicketActivity(c *gin.Context) {
 }
 func (h *Handler) AdminReplyTicket(c *gin.Context) {
 	var req struct {
-		Content  string `json:"content"`
-		Status   string `json:"status"`
-		Internal bool   `json:"internal"`
+		Content  string   `json:"content"`
+		Status   string   `json:"status"`
+		Internal bool     `json:"internal"`
+		Images   []string `json:"images"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	reply(c, nil, h.svc.ReplyTicket(c.Param("number"), req.Content, req.Status, req.Internal, true, "", ""))
+	reply(c, nil, h.svc.ReplyTicketWithImages(c.Param("number"), req.Content, req.Status, req.Internal, true, "", "", req.Images))
 }

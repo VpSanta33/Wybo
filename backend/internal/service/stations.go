@@ -511,10 +511,14 @@ func (s *Service) StationTickets(number string) (interface{}, error) {
 	return map[string]interface{}{"ticket": t, "messages": messages}, e
 }
 func (s *Service) StationReplyTicket(number, content, status string) error {
+	return s.StationReplyTicketWithImages(number, content, status, nil)
+}
+
+func (s *Service) StationReplyTicketWithImages(number, content, status string, images []string) error {
 	if _, e := s.StationTickets(number); e != nil {
 		return e
 	}
-	return s.ReplyTicket(number, content, status, false, true, "", "")
+	return s.ReplyTicketWithImages(number, content, status, false, true, "", "", images)
 }
 func (s *Service) StationAudit(action string) {
 	if s.station != nil {

@@ -1,7 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type ClipboardEvent, type FormEvent } from "react";
 import { MessageCircle, Send, Plus, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { ErrorMessage } from "./components";
+import {
+  MAX_TICKET_IMAGES,
+  TicketImageGallery,
+  TicketImageUploader,
+  extractClipboardImages,
+  uploadCustomerTicketImage,
+} from "./ticketImages";
+
 type Thread = {
   ticket: {
     number: string;
@@ -13,9 +21,11 @@ type Thread = {
     id: number;
     author: string;
     content: string;
+    images?: string[];
     created_at: string;
   }[];
 };
+
 export default function SupportTickets({
   orderNo,
   contact,
@@ -27,11 +37,15 @@ export default function SupportTickets({
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [uploading, setUploading] = useState(false),
     [open, setOpen] = useState(false),
     [subject, setSubject] = useState(""),
     [content, setContent] = useState(""),
+    [newImages, setNewImages] = useState<string[]>([]),
     [reply, setReply] = useState(""),
+    [replyImages, setReplyImages] = useState<string[]>([]),
     [active, setActive] = useState("");
+
   async function load(signal?: AbortSignal) {
     setLoading(true);
     setError("");
@@ -48,31 +62,100 @@ export default function SupportTickets({
       if (!signal?.aborted) setLoading(false);
     }
   }
+
   useEffect(() => {
     const ctrl = new AbortController();
     load(ctrl.signal);
     return () => ctrl.abort();
   }, [orderNo, contact]);
+
+  async function uploadFiles(
+    files: File[],
+    current: string[],
+    setter: (updater: (prev: string[]) => string[]) => void,
+  ) {
+    const remaining = MAX_TICKET_IMAGES - current.length;
+    if (remaining <= 0) {
+      setError(`单条留言最多上传 ${MAX_TICKET_IMAGES} 张截图`);
+      return;
+    }
+    const batch = files.slice(0, remaining);
+    setUploading(true);
+    setError("");
+    try {
+      for (const file of batch) {
+        const url = await uploadCustomerTicketImage(orderNo, contact, file);
+        setter((prev) =>
+          prev.includes(url) || prev.length >= MAX_TICKET_IMAGES
+            ? prev
+            : [...prev, url],
+        );
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function handlePaste(
+    e: ClipboardEvent,
+    current: string[],
+    setter: (updater: (prev: string[]) => string[]) => void,
+  ) {
+    const pasted = extractClipboardImages(e);
+    if (pasted.length > 0) {
+      e.preventDefault();
+      void uploadFiles(pasted, current, setter);
+    }
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy || uploading) return;
+    if (active) {
+      if (reply.trim().length < 2 && replyImages.length === 0) {
+        setError("请输入至少 2 个字的留言内容，或上传截图");
+        return;
+      }
+    } else {
+      if (content.trim().length < 2 && newImages.length === 0) {
+        setError("请填写问题说明，或至少上传一张截图");
+        return;
+      }
+    }
     setBusy(true);
     setError("");
     try {
       if (active) {
-        await api(`/orders/${orderNo}/tickets/${active}/replies`, {
+        await api(`/orders/${encodeURIComponent(orderNo)}/tickets/${encodeURIComponent(active)}/replies`, {
           method: "POST",
-          body: JSON.stringify({ contact, content: reply }),
+          body: JSON.stringify({
+            contact,
+            content: reply,
+            images: replyImages,
+          }),
         });
         setReply("");
+        setReplyImages([]);
       } else {
-        const t = await api<{ number: string }>(`/orders/${orderNo}/tickets`, {
-          method: "POST",
-          body: JSON.stringify({ contact, subject, content }),
-        });
+        const t = await api<{ number: string }>(
+          `/orders/${encodeURIComponent(orderNo)}/tickets`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              contact,
+              subject,
+              content,
+              images: newImages,
+            }),
+          },
+        );
         setActive(t.number);
         setOpen(false);
         setSubject("");
         setContent("");
+        setNewImages([]);
       }
       await load();
     } catch (e) {
@@ -81,6 +164,7 @@ export default function SupportTickets({
       setBusy(false);
     }
   }
+
   return (
     <section className="support-tickets">
       <div className="support-heading">
@@ -89,8 +173,9 @@ export default function SupportTickets({
           订单售后
         </h3>
         <button
+          type="button"
           className="text-button"
-          disabled={busy}
+          disabled={busy || uploading}
           onClick={() => {
             setActive("");
             setOpen(!open);
@@ -109,11 +194,13 @@ export default function SupportTickets({
           {threads.map((t) => (
             <article key={t.ticket.number}>
               <button
+                type="button"
                 className="support-ticket-toggle"
                 aria-expanded={active === t.ticket.number}
                 onClick={() => {
                   setActive(active === t.ticket.number ? "" : t.ticket.number);
                   setReply("");
+                  setReplyImages([]);
                   setOpen(false);
                 }}
               >
@@ -142,23 +229,41 @@ export default function SupportTickets({
                           {new Date(m.created_at).toLocaleString("zh-CN")}
                         </time>
                       </div>
-                      <p>{m.content}</p>
+                      {m.content && <p>{m.content}</p>}
+                      <TicketImageGallery images={m.images} />
                     </div>
                   ))}
                   <form onSubmit={submit}>
                     <label>
                       继续留言
                       <textarea
-                        required
-                        minLength={2}
+                        required={replyImages.length === 0}
+                        minLength={replyImages.length === 0 ? 2 : 0}
                         maxLength={4000}
                         rows={3}
                         value={reply}
                         onChange={(e) => setReply(e.target.value)}
-                        placeholder="补充问题或回复店主…"
+                        onPaste={(e) =>
+                          handlePaste(e, replyImages, setReplyImages)
+                        }
+                        placeholder="补充问题或回复店主…（支持 Ctrl+V / ⌘V 直接粘贴截图）"
                       />
                     </label>
-                    <button className="button button-primary" disabled={busy}>
+                    <TicketImageUploader
+                      images={replyImages}
+                      disabled={busy}
+                      uploading={uploading}
+                      onFiles={(files) =>
+                        void uploadFiles(files, replyImages, setReplyImages)
+                      }
+                      onRemove={(url) =>
+                        setReplyImages((prev) => prev.filter((x) => x !== url))
+                      }
+                    />
+                    <button
+                      className="button button-primary"
+                      disabled={busy || uploading}
+                    >
                       <Send size={15} />
                       {busy ? "发送中…" : "发送留言"}
                     </button>
@@ -170,7 +275,7 @@ export default function SupportTickets({
         </div>
       ) : (
         <p className="support-note">
-          遇到使用问题，可以在这里联系店主并查看回复。
+          遇到使用问题，可以在这里联系店主、上传报错截图并查看回复。
         </p>
       )}
       {open && (
@@ -189,23 +294,39 @@ export default function SupportTickets({
           <label>
             详细说明
             <textarea
-              required
-              minLength={2}
+              required={newImages.length === 0}
+              minLength={newImages.length === 0 ? 2 : 0}
               maxLength={4000}
               rows={4}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="请描述具体问题，勿填写密码或完整卡密。"
+              onPaste={(e) => handlePaste(e, newImages, setNewImages)}
+              placeholder="请描述具体问题，勿填写密码或完整卡密。（支持 Ctrl+V / ⌘V 直接粘贴截图）"
             />
           </label>
-          <button className="button button-primary" disabled={busy}>
+          <TicketImageUploader
+            images={newImages}
+            disabled={busy}
+            uploading={uploading}
+            onFiles={(files) =>
+              void uploadFiles(files, newImages, setNewImages)
+            }
+            onRemove={(url) =>
+              setNewImages((prev) => prev.filter((x) => x !== url))
+            }
+          />
+          <button
+            className="button button-primary"
+            disabled={busy || uploading}
+          >
             {busy ? "提交中…" : "提交工单"}
           </button>
         </form>
       )}
       <button
+        type="button"
         className="text-button support-refresh"
-        disabled={loading || busy}
+        disabled={loading || busy || uploading}
         onClick={() => load()}
       >
         <RefreshCw size={14} />

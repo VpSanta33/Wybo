@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 import {
   Plus,
   Download,
@@ -19,6 +19,13 @@ import {
 } from "lucide-react";
 import { useAccess } from "./access";
 import { Modal } from "../components";
+import {
+  MAX_TICKET_IMAGES,
+  TicketImageGallery,
+  TicketImageUploader,
+  extractClipboardImages,
+  prepareTicketImageFile,
+} from "../ticketImages";
 import {
   adminApi,
   useAdminQuery,
@@ -2381,6 +2388,7 @@ type Message = {
   id: number;
   author: string;
   content: string;
+  images?: string[];
   internal: boolean;
   created_at: string;
 };
@@ -2476,6 +2484,8 @@ function TicketDialog({
       `/tickets/${number}`,
     ),
     [content, setContent] = useState(""),
+    [images, setImages] = useState<string[]>([]),
+    [uploading, setUploading] = useState(false),
     [status, setStatus] = useState("waiting"),
     [internal, setInternal] = useState(false),
     [busy, setBusy] = useState(false),
@@ -2484,11 +2494,51 @@ function TicketDialog({
     window.addEventListener("wybo-ticket-activity", q.reload);
     return () => window.removeEventListener("wybo-ticket-activity", q.reload);
   }, [q.reload]);
+
+  async function uploadFiles(files: File[]) {
+    const remaining = MAX_TICKET_IMAGES - images.length;
+    if (remaining <= 0) {
+      setError(`单条回复最多上传 ${MAX_TICKET_IMAGES} 张截图`);
+      return;
+    }
+    setUploading(true);
+    setError("");
+    try {
+      for (const raw of files.slice(0, remaining)) {
+        const file = await prepareTicketImageFile(raw);
+        const body = new FormData();
+        body.append("file", file);
+        const res = await adminApi<{ url: string }>("/tickets/upload", {
+          method: "POST",
+          body,
+        });
+        setImages((prev) =>
+          prev.includes(res.url) || prev.length >= MAX_TICKET_IMAGES
+            ? prev
+            : [...prev, res.url],
+        );
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function handlePaste(e: ClipboardEvent) {
+    const pasted = extractClipboardImages(e);
+    if (pasted.length > 0) {
+      e.preventDefault();
+      void uploadFiles(pasted);
+    }
+  }
+
   return (
     <Modal
+      wide
       title="处理售后工单"
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy && !uploading) onClose();
       }}
     >
       <div className="a-editor">
@@ -2512,21 +2562,28 @@ function TicketDialog({
                       </strong>
                       <small>{shortDate(m.created_at)}</small>
                     </div>
-                    <p>{m.content}</p>
+                    {m.content && <p>{m.content}</p>}
+                    <TicketImageGallery images={m.images} />
                   </article>
                 ))}
               </div>
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (busy || uploading) return;
+                  if (content.trim().length < 2 && images.length === 0) {
+                    setError("请输入回复内容或上传截图");
+                    return;
+                  }
                   setBusy(true);
                   setError("");
                   try {
                     await adminApi(`/tickets/${number}/replies`, {
                       method: "POST",
-                      body: JSON.stringify({ content, status, internal }),
+                      body: JSON.stringify({ content, status, internal, images }),
                     });
                     setContent("");
+                    setImages([]);
                     q.reload();
                     onSaved();
                   } catch (e) {
@@ -2539,14 +2596,25 @@ function TicketDialog({
                 {error && <Banner>{error}</Banner>}
                 <Field label={internal ? "内部备注（顾客不可见）" : "回复顾客"}>
                   <textarea
-                    required
-                    minLength={2}
+                    required={images.length === 0}
+                    minLength={images.length === 0 ? 2 : 0}
                     maxLength={4000}
                     rows={4}
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
+                    onPaste={handlePaste}
+                    placeholder="输入回复说明，支持 Ctrl+V / ⌘V 直接粘贴截图…"
                   />
                 </Field>
+                <TicketImageUploader
+                  images={images}
+                  disabled={busy}
+                  uploading={uploading}
+                  onFiles={(files) => void uploadFiles(files)}
+                  onRemove={(url) =>
+                    setImages((prev) => prev.filter((x) => x !== url))
+                  }
+                />
                 <div className="a-form-grid">
                   <Field label="回复后状态">
                     <select
@@ -2568,7 +2636,10 @@ function TicketDialog({
                   </label>
                 </div>
                 <div className="a-form-actions">
-                  <button className="a-button primary" disabled={busy}>
+                  <button
+                    className="a-button primary"
+                    disabled={busy || uploading}
+                  >
                     {busy ? "保存中…" : "保存回复"}
                   </button>
                 </div>

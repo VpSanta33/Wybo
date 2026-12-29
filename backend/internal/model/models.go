@@ -431,6 +431,7 @@ type TicketMessage struct {
 	TicketID  uint      `gorm:"index" json:"ticket_id"`
 	Author    string    `json:"author"`
 	Content   string    `json:"content"`
+	Images    []string  `gorm:"serializer:json" json:"images"`
 	Internal  bool      `json:"internal"`
 	CreatedAt time.Time `json:"created_at"`
 }

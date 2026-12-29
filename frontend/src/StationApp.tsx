@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+} from "react";
 import {
   Link,
   NavLink,
@@ -32,6 +38,13 @@ import {
 } from "./admin/ui";
 import { yuan } from "./admin/api";
 import { Modal } from "./components";
+import {
+  MAX_TICKET_IMAGES,
+  TicketImageGallery,
+  TicketImageUploader,
+  extractClipboardImages,
+  prepareTicketImageFile,
+} from "./ticketImages";
 import {
   stationApi,
   STATION_TOKEN,
@@ -626,6 +639,7 @@ type TicketDetail = {
     id: number;
     author: string;
     content: string;
+    images?: string[];
     created_at: string;
   }[];
 };
@@ -633,6 +647,8 @@ function Tickets() {
   const q = useQuery<Ticket[]>("/tickets");
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [content, setContent] = useState("");
+  const [images, setImages] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [status, setStatus] = useState("waiting");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -646,23 +662,65 @@ function Tickets() {
         ),
       );
       setContent("");
+      setImages([]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+  async function uploadFiles(files: File[]) {
+    const remaining = MAX_TICKET_IMAGES - images.length;
+    if (remaining <= 0) {
+      setError(`单条回复最多上传 ${MAX_TICKET_IMAGES} 张截图`);
+      return;
+    }
+    setUploading(true);
+    setError("");
+    try {
+      for (const raw of files.slice(0, remaining)) {
+        const file = await prepareTicketImageFile(raw);
+        const body = new FormData();
+        body.append("file", file);
+        const res = await stationApi<{ url: string }>("/admin/tickets/upload", {
+          method: "POST",
+          body,
+        });
+        setImages((prev) =>
+          prev.includes(res.url) || prev.length >= MAX_TICKET_IMAGES
+            ? prev
+            : [...prev, res.url],
+        );
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+  function handlePaste(e: ClipboardEvent) {
+    const pasted = extractClipboardImages(e);
+    if (pasted.length > 0) {
+      e.preventDefault();
+      void uploadFiles(pasted);
+    }
+  }
   async function reply(e: FormEvent) {
     e.preventDefault();
-    if (!detail) return;
+    if (!detail || busy || uploading) return;
+    if (content.trim().length < 2 && images.length === 0) {
+      setError("请输入回复内容或上传截图");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       await stationApi(`/admin/tickets/${detail.ticket.number}/replies`, {
         method: "POST",
-        body: JSON.stringify({ content, status }),
+        body: JSON.stringify({ content, status, images }),
       });
       setDetail(null);
+      setImages([]);
       q.reload();
     } catch (e) {
       setError((e as Error).message);
@@ -702,46 +760,60 @@ function Tickets() {
           wide
           title={detail.ticket.subject}
           onClose={() => {
-            if (!busy) setDetail(null);
+            if (!busy && !uploading) setDetail(null);
           }}
         >
-          <h2>{detail.ticket.subject}</h2>
-          <p className="station-note">订单 {detail.ticket.order_no}</p>
-          {detail.messages.map((m) => (
-            <article className="station-message" key={m.id}>
-              <small>
-                {m.author === "customer" ? "顾客" : "店铺客服"} ·{" "}
-                {shortDate(m.created_at)}
-              </small>
-              <p>{m.content}</p>
-            </article>
-          ))}
-          <form onSubmit={reply} className="station-editor">
-            <Field label="回复内容">
-              <textarea
-                required
-                minLength={2}
-                maxLength={4000}
-                rows={4}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
+          <div className="station-modal-pad">
+            <h2>{detail.ticket.subject}</h2>
+            <p className="station-note">订单 {detail.ticket.order_no}</p>
+            {detail.messages.map((m) => (
+              <article className="station-message" key={m.id}>
+                <small>
+                  {m.author === "customer" ? "顾客" : "店铺客服"} ·{" "}
+                  {shortDate(m.created_at)}
+                </small>
+                {m.content && <p>{m.content}</p>}
+                <TicketImageGallery images={m.images} />
+              </article>
+            ))}
+            <form onSubmit={reply} className="station-editor">
+              <Field label="回复内容">
+                <textarea
+                  required={images.length === 0}
+                  minLength={images.length === 0 ? 2 : 0}
+                  maxLength={4000}
+                  rows={4}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  onPaste={handlePaste}
+                  placeholder="输入回复说明，支持 Ctrl+V / ⌘V 直接粘贴截图…"
+                />
+              </Field>
+              <TicketImageUploader
+                images={images}
+                disabled={busy}
+                uploading={uploading}
+                onFiles={(files) => void uploadFiles(files)}
+                onRemove={(url) =>
+                  setImages((prev) => prev.filter((x) => x !== url))
+                }
               />
-            </Field>
-            <Field label="处理状态">
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="waiting">等待顾客回复</option>
-                <option value="open">继续处理中</option>
-                <option value="resolved">已解决</option>
-              </select>
-            </Field>
-            {error && <Banner>{error}</Banner>}
-            <button className="a-button primary" disabled={busy}>
-              {busy ? "发送中…" : "发送回复"}
-            </button>
-          </form>
+              <Field label="处理状态">
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="waiting">等待顾客回复</option>
+                  <option value="open">继续处理中</option>
+                  <option value="resolved">已解决</option>
+                </select>
+              </Field>
+              {error && <Banner>{error}</Banner>}
+              <button className="a-button primary" disabled={busy || uploading}>
+                {busy ? "发送中…" : "发送回复"}
+              </button>
+            </form>
+          </div>
         </Modal>
       )}
     </>

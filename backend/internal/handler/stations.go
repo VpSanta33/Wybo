@@ -124,14 +124,15 @@ func (h *Handler) StationTickets(c *gin.Context) {
 }
 func (h *Handler) StationReply(c *gin.Context) {
 	var req struct {
-		Content string `json:"content"`
-		Status  string `json:"status"`
+		Content string   `json:"content"`
+		Status  string   `json:"status"`
+		Images  []string `json:"images"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	reply(c, nil, h.publicService(c).StationReplyTicket(c.Param("number"), req.Content, req.Status))
+	reply(c, nil, h.publicService(c).StationReplyTicketWithImages(c.Param("number"), req.Content, req.Status, req.Images))
 }
 func (h *Handler) StationSettlement(c *gin.Context) {
 	svc := h.publicService(c)
