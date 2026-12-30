@@ -75,19 +75,19 @@ import CheckoutVerification, {
   type VerificationState,
 } from "./CheckoutVerification";
 
-function formatRelativeSaleTime(iso: string): string {
+function formatRelativeSaleTime(iso: string): {
+  label: string;
+  isLive: boolean;
+} {
   const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return "刚刚";
+  if (Number.isNaN(ms)) return { label: "刚刚", isLive: true };
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return { label: "刚刚", isLive: true };
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return { label: `${mins} 分钟前`, isLive: true };
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} 天前`;
-  const d = new Date(ms);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  if (hours < 24) return { label: `${hours} 小时前`, isLive: true };
+  return { label: "已交付", isLive: false };
 }
 
 function splitPlanTitleAndTag(
@@ -395,7 +395,6 @@ export default function Storefront({
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
   const [coupon, setCoupon] = useState("");
-  const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [order, setOrder] = useState<ShopOrder | null>(null);
@@ -748,6 +747,12 @@ export default function Storefront({
     return !invalid;
   }
 
+  const turnstileEnabled =
+    (catalog?.site?.turnstile_enabled || site.turnstile_enabled) === "true";
+  const hasZeroFeeGateway = (gateways ?? []).some(
+    (g) => (g.cashier_fee_bps ?? 0) === 0,
+  );
+
   function reviewOrder(event: FormEvent) {
     event.preventDefault();
     if (
@@ -760,20 +765,22 @@ export default function Storefront({
     )
       return;
     if (!validateEmail()) {
-      document.getElementById("delivery-email")?.focus();
-      return;
-    }
-    if (!agreed) {
-      setError("请先阅读并同意购买条款。");
+      const el = document.getElementById("delivery-email");
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus();
       return;
     }
     setError("");
     if (!demo) track("select", product.id);
-    setVerification({ ready: false, token: "" });
-    setCheckoutStep("review");
+    if (!demo && turnstileEnabled) {
+      setVerification({ ready: false, token: "" });
+      setCheckoutStep("review");
+      return;
+    }
+    void placeOrder("");
   }
 
-  async function placeOrder() {
+  async function placeOrder(directToken?: string) {
     if (
       !product ||
       paused ||
@@ -783,7 +790,8 @@ export default function Storefront({
       busy
     )
       return;
-    if (!demo && !verification.ready) return;
+    const isDirect = directToken !== undefined;
+    if (!demo && !isDirect && !verification.ready) return;
     setBusy(true);
     setError("");
     try {
@@ -793,12 +801,19 @@ export default function Storefront({
         email.trim(),
         coupon.trim(),
         demo,
-        verification.token,
+        isDirect ? directToken : verification.token,
       );
       setOrder(created);
       setCheckoutStep("result");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "订单创建失败，请稍后重试。");
+      const msg = e instanceof Error ? e.message : "订单创建失败，请稍后重试。";
+      if (isDirect && !demo && /人机|验证|turnstile/i.test(msg)) {
+        setVerification({ ready: false, token: "" });
+        setVerificationRevision((v) => v + 1);
+        setCheckoutStep("review");
+        return;
+      }
+      setError(msg);
       setVerification({ ready: false, token: "" });
       setVerificationRevision((v) => v + 1);
     } finally {
@@ -941,6 +956,7 @@ export default function Storefront({
           <CashierFeeNotice
             estimate={estimate}
             beforeDiscount={beforeDiscount}
+            hasZeroFeeOption={hasZeroFeeGateway}
           />
           {demo && (
             <p className="soft-note">
@@ -961,7 +977,7 @@ export default function Storefront({
             disabled={
               busy || paymentUnavailable || (!demo && !verification.ready)
             }
-            onClick={placeOrder}
+            onClick={() => void placeOrder()}
           >
             {busy ? (
               <>
@@ -991,13 +1007,15 @@ export default function Storefront({
       );
     }
 
-    const submitButtonLabel = paused
-      ? "店铺暂停营业"
-      : pendingPrice
-        ? "套餐待上架"
-        : soldOut
-          ? "暂时售罄"
-          : `确认订单 · ¥${money(estimate.totalCents)}`;
+    const submitButtonLabel = busy
+      ? "正在创建订单…"
+      : paused
+        ? "店铺暂停营业"
+        : pendingPrice
+          ? "套餐待上架"
+          : soldOut
+            ? "暂时售罄"
+            : `立即下单 · ¥${money(estimate.totalCents)}`;
 
     return (
       <>
@@ -1189,6 +1207,29 @@ export default function Storefront({
             <ProductInformation key={product.id} product={product} />
           )}
 
+        <ol className="popo-checkout-steps" aria-label="购买与交付流程">
+          <li>
+            <em>1</em>
+            <span>填邮箱下单</span>
+          </li>
+          <li>
+            <em>2</em>
+            <span>
+              {product.delivery_mode === "manual"
+                ? "人工按序交付"
+                : product.direct_redeem
+                  ? "本页一键直充"
+                  : "24h 自动秒发"}
+            </span>
+          </li>
+          <li>
+            <em>3</em>
+            <span>
+              {product.direct_redeem ? "免密码 · 质保可查" : "订单页售后可查"}
+            </span>
+          </li>
+        </ol>
+
         <div>
           <label className="b-field-label" htmlFor="delivery-email">
             <span>接收邮箱</span>
@@ -1202,7 +1243,13 @@ export default function Storefront({
               type="email"
               required
               autoComplete="email"
-              placeholder="输入接收卡密的邮箱地址"
+              placeholder={
+                product.delivery_mode === "manual"
+                  ? "输入接收发货通知的邮箱地址"
+                  : product.direct_redeem
+                    ? "输入接收订单与直充通知的邮箱"
+                    : "输入接收卡密与订单通知的邮箱"
+              }
               value={email}
               maxLength={128}
               aria-invalid={!!emailError}
@@ -1222,7 +1269,12 @@ export default function Storefront({
             className={`purchase-input-hint ${emailError ? "field-error" : ""}`}
             role={emailError ? "alert" : undefined}
           >
-            {emailError || "邮箱用于接收商品和查询订单，请准确填写。"}
+            {emailError ||
+              (product.delivery_mode === "manual"
+                ? "无需注册，付款后店主按序交付并通过订单页与邮箱通知。"
+                : product.direct_redeem
+                  ? "无需注册，付款后直接在本页自助直充，订单凭证同步发至邮箱。"
+                  : "无需注册，付款后自动秒发至本页与邮箱，随时免登录查单。")}
           </small>
         </div>
 
@@ -1294,6 +1346,13 @@ export default function Storefront({
             {!!gateways?.length && !pendingPrice && (
               <PaymentLimitNotice gateways={gateways} amountCents={total} />
             )}
+            {!pendingPrice && (
+              <CashierFeeNotice
+                estimate={estimate}
+                beforeDiscount={beforeDiscount}
+                hasZeroFeeOption={hasZeroFeeGateway}
+              />
+            )}
             {gatewayError && (
               <ErrorMessage>
                 {gatewayError}
@@ -1317,13 +1376,15 @@ export default function Storefront({
         <div className="checkout-service-note">
           <span>
             <CreditCard size={14} aria-hidden="true" />
-            在线支付
+            在线安全支付
           </span>
           <span>
             <PackageCheck size={14} aria-hidden="true" />
             {product.delivery_mode === "manual"
-              ? "付款后手工发货"
-              : "付款后自动发卡"}
+              ? "付款后人工对接发货"
+              : product.direct_redeem
+                ? "付款后自动发卡 · 站内一键直充"
+                : "付款后 24h 自动发卡"}
           </span>
         </div>
 
@@ -1349,30 +1410,14 @@ export default function Storefront({
           </details>
         )}
 
-        <div className="purchase-agreement">
-          <label>
-            <input
-              type="checkbox"
-              required
-              checked={agreed}
-              disabled={busy}
-              onChange={(e) => setAgreed(e.target.checked)}
-            />
-            <span>我已阅读并同意</span>
-          </label>
+        <div className="purchase-agreement purchase-agreement-inline">
+          <span>点击「立即下单」即表示已阅读并同意</span>
           <button type="button" onClick={onTerms}>
             购买条款
           </button>
         </div>
 
         {error && <ErrorMessage>{error}</ErrorMessage>}
-
-        {!pendingPrice && (
-          <CashierFeeNotice
-            estimate={estimate}
-            beforeDiscount={beforeDiscount}
-          />
-        )}
 
         {!inDrawer && (
           <>
@@ -1944,11 +1989,12 @@ export default function Storefront({
                   saleIdx,
                   matchedProd?.cover,
                 );
+                const saleTime = formatRelativeSaleTime(currentSale.paid_at);
                 return (
                   <button
                     type="button"
                     className="popo-inline-sale"
-                    aria-label="实时成交动态"
+                    aria-label="近期成交动态"
                     aria-live="polite"
                     onMouseEnter={() => setSalePaused(true)}
                     onMouseLeave={() => setSalePaused(false)}
@@ -1964,7 +2010,7 @@ export default function Storefront({
                   >
                     <span className="popo-inline-sale-tag">
                       <i aria-hidden="true" />
-                      实时成交
+                      {saleTime.isLive ? "实时成交" : "近期成交"}
                     </span>
                     <span
                       className="popo-inline-sale-track"
@@ -1993,7 +2039,7 @@ export default function Storefront({
                         </strong>
                       </span>
                       <span className="popo-inline-sale-time">
-                        {formatRelativeSaleTime(currentSale.paid_at)}
+                        {saleTime.label}
                       </span>
                     </span>
                   </button>
@@ -2312,9 +2358,11 @@ export default function Storefront({
                           <small>
                             {p.paid_order_count
                               ? `${p.paid_order_count} 笔已交付`
-                              : p.direct_redeem
-                                ? "支持站内一键直充"
-                                : "即时发货"}
+                              : p.delivery_mode === "manual"
+                                ? "人工对接 · 售后有保障"
+                                : p.direct_redeem
+                                  ? "支持站内一键直充"
+                                  : "24h 自动秒发"}
                           </small>
                         </div>
                         <Link
@@ -2752,7 +2800,11 @@ export default function Storefront({
                   {checkoutStep === "form" && (
                     <footer className="popo-m-foot">
                       <div className="popo-foot-total">
-                        <small>{totalLabel}</small>
+                        <small>
+                          {!pendingPrice && estimate.feeCents > 0
+                            ? `商品 ¥${money(estimate.amountCents)} + 通道费 ¥${money(estimate.feeCents)}`
+                            : totalLabel}
+                        </small>
                         <strong aria-live="polite">
                           {pendingPrice
                             ? "待定价"
@@ -2771,16 +2823,25 @@ export default function Storefront({
                           soldOut
                         }
                       >
+                        {busy && (
+                          <LoaderCircle
+                            size={15}
+                            className="spin"
+                            aria-hidden="true"
+                          />
+                        )}
                         <span>
-                          {paused
-                            ? "店铺暂停营业"
-                            : pendingPrice
-                              ? "套餐待上架"
-                              : soldOut
-                                ? "暂时售罄"
-                                : "确认订单"}
+                          {busy
+                            ? "正在创建订单…"
+                            : paused
+                              ? "店铺暂停营业"
+                              : pendingPrice
+                                ? "套餐待上架"
+                                : soldOut
+                                  ? "暂时售罄"
+                                  : "立即下单"}
                         </span>
-                        <ArrowRight size={16} aria-hidden="true" />
+                        {!busy && <ArrowRight size={16} aria-hidden="true" />}
                       </button>
                     </footer>
                   )}

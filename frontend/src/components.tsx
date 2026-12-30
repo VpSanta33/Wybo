@@ -57,19 +57,28 @@ export function PaymentLimitNotice({ gateways, amountCents }: { gateways: Paymen
   );
 }
 
-export function CashierFeeNotice({ estimate, beforeDiscount = false }: {
+export function CashierFeeNotice({
+  estimate,
+  beforeDiscount = false,
+  hasZeroFeeOption = false,
+}: {
   estimate: ReturnType<typeof cashierEstimate>;
   beforeDiscount?: boolean;
+  hasZeroFeeOption?: boolean;
 }) {
   if (!estimate.rateBps || !estimate.amountCents) return null;
+  const pct = Number((estimate.rateBps / 100).toFixed(2));
   return (
     <div className="cashier-fee-note" role="status">
       <div>
-        <span>{beforeDiscount ? "优惠前商品金额" : "订单金额"} ¥{money(estimate.amountCents)}</span>
-        {" + "}<span>手续费 ¥{money(estimate.feeCents)}</span>
-        {" = "}<strong>预计支付 ¥{money(estimate.totalCents)}</strong>
+        <span>{beforeDiscount ? "优惠前商品价" : "商品金额"} ¥{money(estimate.amountCents)}</span>
+        {" + "}<span>通道手续费 ¥{money(estimate.feeCents)}</span>
+        {" = "}<strong>实付约 ¥{money(estimate.totalCents)}</strong>
       </div>
-      <small>收银台手续费按 {estimate.rateBps / 100}% 估算，实际金额以收银台为准。</small>
+      <small>
+        当前支付方式含 {pct}% 第三方通道手续费
+        {hasZeroFeeOption ? "；切换「0 手续费」支付方式可按商品原价支付。" : "，最终实付以收银台账单为准。"}
+      </small>
     </div>
   );
 }
@@ -286,6 +295,7 @@ export function PaymentChoices({ gateways, value, onChange, disabled = false, na
   checkout?: boolean;
   amountCents?: number;
 }) {
+  const anyFee = gateways.some((g) => (g.cashier_fee_bps ?? 0) > 0);
   return (
     <fieldset className={`payment-options ${checkout ? "checkout-payment-options" : ""}`} disabled={disabled}>
       <legend>支付方式</legend>
@@ -293,11 +303,20 @@ export function PaymentChoices({ gateways, value, onChange, disabled = false, na
         {gateways.map((g) => {
           const choice = paymentChoiceKey(g);
           const over = gatewayOverLimit(g, amountCents);
+          const bps = g.cashier_fee_bps ?? 0;
+          const pct = Number((bps / 100).toFixed(2));
           return (
             <label className={`payment-choice ${value === choice ? "is-selected" : ""} ${over ? "is-disabled" : ""}`} key={choice}>
               <input type="radio" name={name} value={choice} checked={value === choice} disabled={over} onChange={() => onChange(choice)} />
               <PaymentLogo code={paymentMethodLogoCode(g)} logoUrl={g.logo_url} size={32} />
-              <strong>{g.label || g.name}</strong>
+              <span className="payment-choice-copy">
+                <strong>{g.label || g.name}</strong>
+                {anyFee && (
+                  <em className={`payment-choice-fee ${bps === 0 ? "is-free" : ""}`}>
+                    {bps === 0 ? "0 手续费" : `+${pct}% 通道费`}
+                  </em>
+                )}
+              </span>
               <i className="payment-choice-check" aria-hidden="true">{value === choice && <Check size={12} strokeWidth={3} />}</i>
             </label>
           );

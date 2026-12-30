@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { useSite } from "./Site";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 
 type TurnstileAPI = {
@@ -48,11 +49,15 @@ export default function CheckoutVerification({
   onChange: (state: VerificationState) => void;
   action?: "checkout" | "station_apply";
 }) {
+  const { site: cachedSite } = useSite();
   const container = useRef<HTMLDivElement>(null);
   const callback = useRef(onChange);
   callback.current = onChange;
-  const [status, setStatus] = useState("正在检查人机验证…");
-  const [required, setRequired] = useState(true);
+  const cachedDisabled = cachedSite.turnstile_enabled === "false";
+  const [status, setStatus] = useState(
+    cachedDisabled ? "" : "正在检查人机验证…",
+  );
+  const [required, setRequired] = useState(!cachedDisabled);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -60,13 +65,23 @@ export default function CheckoutVerification({
     let widget: string | undefined;
     let turnstile: TurnstileAPI | undefined;
     const ctrl = new AbortController();
+    if (cachedSite.turnstile_enabled === "false") {
+      setRequired(false);
+      setError("");
+      callback.current({ ready: true, token: "" });
+      return;
+    }
     callback.current({ ready: false, token: "" });
     setError("");
     setRequired(true);
     setStatus("正在检查人机验证…");
-    api<Record<string, string>>("/site", {
-      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(10000)]),
-    })
+    const sitePromise =
+      cachedSite.turnstile_enabled === "true" && cachedSite.turnstile_site_key
+        ? Promise.resolve(cachedSite)
+        : api<Record<string, string>>("/site", {
+            signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(10000)]),
+          });
+    sitePromise
       .then(async (site) => {
         if (!active) return;
         if (site.turnstile_enabled !== "true") {
@@ -130,7 +145,7 @@ export default function CheckoutVerification({
       ctrl.abort();
       if (widget !== undefined) turnstile?.remove(widget);
     };
-  }, [revision, action]);
+  }, [revision, action, cachedSite.turnstile_enabled, cachedSite.turnstile_site_key]);
   return (
     <section
       className="checkout-verification"
